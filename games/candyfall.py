@@ -1,41 +1,41 @@
-"""Candy Fall: matcha godisar innan tiden rinner ut! Dra mellan intilliggande rutor for att byta platser.
-3+ i rad = borta + tid. 4 = radrensare. 5+ = bomb som rensar 3x3. Specialer = MASSIV tid!"""
+"""Candy Fall: matcha godisar innan tiden rinner ut! Tryck intilliggande rutor for att byta.
+3+ i rad = borta + tid. 4 = radrensare. 5+ = bomb. Specialer = MASSIV tid!"""
 from dashpanel import gamesdk as sdk
-import time
 
 META = {
     'api': 1,
     'id': 'candyfall',
     'name': 'Candy Fall',
     'desc': 'Matcha godisar innan tiden rinner ut! 3+ = tid, specialer = MASSIV tid!',
-    'version': 1,
+    'version': 2,
 }
 
-# --- brade ---
+# --- brade (centrerat) ---
 COLS, ROWS = 8, 7
-CELL = 64
+CELL = 60
 PAD = 16
-BX, BY = PAD, 148                       # bradets ovre vatra
-BOARD = (BX - PAD, BY - PAD, BX + COLS * CELL + PAD, BY + ROWS * CELL + PAD)
-BOARD_W = COLS * CELL
-BOARD_H = ROWS * CELL
+BOARD_W = COLS * CELL            # 480
+BOARD_H = ROWS * CELL            # 420
+BX = (1024 - BOARD_W) // 2       # 272 centrerat
+BY = 140
+BOARD = (BX - 6, BY - 6, BX + BOARD_W + 6, BY + BOARD_H + 6)
 
-# --- HUD ---
-HUD = (PAD, 96, 1024 - PAD, 120)
-TIME_BAR = (PAD, 124, 1024 - PAD, 144)
-TIME_BAR_BG = (PAD + 4, 128, 1024 - PAD - 4, 140)
-SCORE = (PAD, 128, 300, 152)
+# --- HUD (inget overlappar nagonting annat) ---
+HUD_TOP = (PAD, 86, 1024 - PAD, 110)
+TIME_BAR = (PAD, 112, 1024 - PAD, 134)
+TIME_BAR_BG = (PAD + 4, 116, 1024 - PAD - 4, 130)
+RESTART = (896, 86, 1008, 110)
 
-# Starta om-knapp
-RESTART = (920, 128, 1008, 152)
+# --- debugruta ---
+DEBUG = (PAD, 570, 1024 - PAD, 596)
 
-# Overlay / start-knapp
+# --- overlay / start-knapp (centrerad) ---
 OVERLAY = (262, 160, 762, 440)
 START = (380, 340, 644, 400)
 
-# --- farver (ljusa godisar pa mork bakgrund) ---
+# --- farger ---
 CANDY = [
-    (239, 68, 68),    # 0 roed
+    (239, 68, 68),    # 0 rod
     (59, 130, 246),   # 1 bla
     (34, 197, 94),    # 2 groen
     (250, 204, 21),   # 3 gul
@@ -43,24 +43,17 @@ CANDY = [
     (251, 146, 60),   # 5 orange
 ]
 
-# Speciel farver
-SPECIAL_COLORS = [
-    None,
-    (255, 255, 255),  # radrensare (horisontell)
-    (100, 255, 100),  # kolumnrensare (vertikal)
-    (255, 100, 255),  # bomb (3x3)
-]
+# --- tid (centisekunder) ---
+INIT_TIME = 9000
+TIME_3 = 150
+TIME_4 = 250
+TIME_5 = 400
+TIME_SPECIAL = 200
+MAX_TIME = 15000
 
-# --- tid (allt i centisekunder = heltal) ---
-INIT_TIME = 9000                           # starttid (90s * 100)
-TIME_3 = 150                               # tid for 3-match (1.5s)
-TIME_4 = 250                               # tid for 4-match (2.5s)
-TIME_5 = 400                               # tid for 5-match (4s)
-TIME_SPECIAL = 200                         # tid for special-match (2s)
-MAX_TIME = 15000                           # max 150s
-
-# --- animation ---
-FADE_DURATION = 150                        # 150ms for fade out
+# --- animation (SEKUNDER - loop.time() ar i sekunder!) ---
+FALL_DURATION = 0.26
+FADE_DURATION = 0.16
 
 
 def _candy_color(t):
@@ -75,11 +68,11 @@ def _is_special(t):
 
 def _special_type(t):
     if t == 10:
-        return 0  # radrensare
+        return 0
     if t == 11:
-        return 1  # kolumnrensare
+        return 1
     if t == 12:
-        return 2  # bomb
+        return 2
     return -1
 
 
@@ -87,41 +80,21 @@ def _is_clearable(t):
     return t >= 0
 
 
-# ================================================================
-# Ritning av snyggare godisar med unika former
-# ================================================================
 def _draw_candy(img, cx, cy, t, size):
-    """Ritar en enkel godis - färg + form per typ."""
     r = size // 2 - 2
     col = _candy_color(t)
-
-    # Enkel cirkel med kant
     sdk.circle(img, cx - r - 1, cy - r - 1, (r + 1) * 2, (30, 30, 30))
     sdk.circle(img, cx - r, cy - r, r * 2, col)
-
-    # Specielldesign
     if t == 10:
-        # Radrensare - vit kant
         sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 255, 255))
     elif t == 11:
-        # Kolumnrensare - dubbel kant
         sdk.circle(img, cx - r - 3, cy - r - 3, (r + 3) * 2, (100, 255, 100))
         sdk.circle(img, cx - r, cy - r, r * 2, col)
     elif t == 12:
-        # Bomb - svart med röd kant
         sdk.circle(img, cx - r, cy - r, r * 2, (50, 50, 50))
         sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 50, 50))
 
 
-def _draw_fading_candy(img, cx, cy, t, size, alpha):
-    """Ritar en godis med genomskinlighet for fade-out-effekt."""
-    r = size // 2 - 2
-    col = _candy_color(t)
-
-    sdk.circle(img, cx - r, cy - r, r * 2, col)
-
-
-# --- cell-ruta ---
 def _cell_rect(r, c):
     return (BX + c * CELL, BY + r * CELL, BX + (c + 1) * CELL, BY + (r + 1) * CELL)
 
@@ -130,33 +103,26 @@ def _cell_center(r, c):
     return (BX + c * CELL + CELL // 2, BY + r * CELL + CELL // 2)
 
 
-# ================================================================
-# Spelklass
-# ================================================================
 class Game(sdk.GameBase):
     def setup(self):
         self.best = 0
         self.board = [[-1] * COLS for _ in range(ROWS)]
-        self.selected = None          # vald godis (r, c) eller None
-        self.processing = False       # blockerar input under cascade
+        self.selected = None
+        self.processing = False
         self.running = False
         self.score = 0
-        self.time_left = INIT_TIME    # centisekunder
+        self.time_left = INIT_TIME
         self.game_over = False
         self._timer_active = False
-
-        # Animationer
-        self._fade_out = {}           # {(r,c): (start_time, candy_type)} - godisar som forsvinner
+        self._fade_out = {}    # {(r,c): (start_time, type)}
+        self._falling = {}     # {(r,c): (start_r, start_time)}
+        self._last = ''        # debug: senaste handning
 
     # ---- sparfil ----
     def state(self):
         return {
-            'best': self.best,
-            'score': self.score,
-            'time_left': self.time_left,
-            'board': self.board,
-            'running': self.running,
-            'game_over': self.game_over,
+            'best': self.best, 'score': self.score, 'time_left': self.time_left,
+            'board': self.board, 'running': self.running, 'game_over': self.game_over,
         }
 
     def restore(self, d):
@@ -174,18 +140,16 @@ class Game(sdk.GameBase):
 
     # ---- input ----
     def on_open(self):
-        # Om spelet återställts från sparfil med matches på brädet (sparat mitt i en
-        # cascade), lös dem automatiskt så att inga matchbara rader ligger kvar.
-        if self.running and not self.game_over:
-            if self._find_matches():
-                self.processing = True
-                self.later('cascade', 0.08, self._cascade)
+        # Los ev. matches som lagts i sparfilen sa att inget matchbart laigg kvar.
+        if self.running and not self.game_over and self._find_matches():
+            self._start_anim()
 
     def on_close(self):
         self.cancel('timer')
+        self.cancel('anim')
         self._timer_active = False
-        self.selected = None
         self.processing = False
+        self.selected = None
 
     def targets(self):
         if not self.running or self.game_over:
@@ -209,33 +173,31 @@ class Game(sdk.GameBase):
     def on_down(self, x, y):
         try:
             if self.processing or not self.running or self.game_over:
+                self._last = 'block(proc=%s run=%s over=%s)' % (self.processing, self.running, self.game_over)
                 return
             r = (y - BY) // CELL
             c = (x - BX) // CELL
-            if 0 <= r < ROWS and 0 <= c < COLS and _is_clearable(self.board[r][c]):
-                # Alla beslut i on_down - ingen on_up-beroende
-                if self.selected is None:
-                    # Forsta trycket - val
+            if not (0 <= r < ROWS and 0 <= c < COLS) or not _is_clearable(self.board[r][c]):
+                self._last = 'miss(r=%s c=%s)' % (r, c)
+                return
+            self._last = 'tap(%s,%s) val=%s' % (r, c, self.selected)
+            if self.selected is None:
+                self.selected = (r, c)
+                self.invalidate(_cell_rect(r, c))
+            elif self.selected == (r, c):
+                self.selected = None
+                self.invalidate(_cell_rect(r, c))
+            else:
+                sr, sc = self.selected
+                if abs(r - sr) + abs(c - sc) == 1:
+                    self.swap_r1, self.swap_c1 = sr, sc
+                    self.swap_r2, self.swap_c2 = r, c
+                    self.selected = None
+                    self._try_swap()
+                else:
+                    self.invalidate(_cell_rect(sr, sc))
                     self.selected = (r, c)
                     self.invalidate(_cell_rect(r, c))
-                elif self.selected == (r, c):
-                    # Samma godis - avval
-                    self.selected = None
-                    self.invalidate(_cell_rect(r, c))
-                else:
-                    # Annan godis - kolla om intilliggande
-                    sr, sc = self.selected
-                    if abs(r - sr) + abs(c - sc) == 1:
-                        # Intilliggande - byt
-                        self.swap_r1, self.swap_c1 = sr, sc
-                        self.swap_r2, self.swap_c2 = r, c
-                        self.selected = None
-                        self._try_swap()
-                    else:
-                        # Inte intilliggande - val ny
-                        self.invalidate(_cell_rect(sr, sc))
-                        self.selected = (r, c)
-                        self.invalidate(_cell_rect(r, c))
         except Exception as e:
             self.log('KRASH on_down: %s' % e)
 
@@ -245,14 +207,16 @@ class Game(sdk.GameBase):
     def on_up(self, x, y):
         pass
 
-    # ---- nya spelet ----
+    # ---- nytt spel ----
     def _new_game(self):
         self.running = True
         self.game_over = False
         self.score = 0
-        self.time_left = INIT_TIME    # 9000 cs = 90s
+        self.time_left = INIT_TIME
         self.processing = False
+        self.selected = None
         self._fade_out.clear()
+        self._falling.clear()
         self._fill_board()
         self._start_timer()
 
@@ -271,19 +235,16 @@ class Game(sdk.GameBase):
     def _tick_timer(self):
         if not self._timer_active:
             return
-        self.time_left -= 20          # 20 cs = 0.2s per tick
+        self.time_left -= 20
         if self.time_left <= 0:
             self.time_left = 0
             self._game_over()
             return
-        # Säkerhetsnät: om brädet i vilo har matches (t.ex. från sparfil) som inte
-        # redan håller på attcasaderas, lös dem nu så inga matchbara rader ligger kvar.
+        # Sakkerhetsnat: los ev. matches i vilo (t.ex. fran sparfil)
         if not self.processing and self._find_matches():
-            self.processing = True
-            self.later('cascade', 0.08, self._cascade)
-        # rita om tidslinjen
+            self._start_anim()
         self.invalidate(TIME_BAR)
-        self.invalidate(SCORE)
+        self.invalidate(HUD_TOP)
         self.later('timer', 0.2, self._tick_timer)
 
     def _game_over(self):
@@ -302,159 +263,113 @@ class Game(sdk.GameBase):
     def _try_swap(self):
         try:
             r1, c1, r2, c2 = self.swap_r1, self.swap_c1, self.swap_r2, self.swap_c2
-            # byt
             self.board[r1][c1], self.board[r2][c2] = self.board[r2][c2], self.board[r1][c1]
-            matches = self._find_matches()
-            if matches:
-                self.processing = True
-                self._cascade()
+            if self._find_matches():
+                self._last = 'swap(%s,%s-%s,%s) OK' % (r1, c1, r2, c2)
+                self._start_anim()
             else:
-                # byt tillbaka
                 self.board[r1][c1], self.board[r2][c2] = self.board[r2][c2], self.board[r1][c1]
+                self._last = 'swap revert'
                 self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
         except Exception as e:
             self.log('KRASH _try_swap: %s' % e)
 
-    def _cascade(self):
-        """Kor ett steg av cascade: hitta-matcha-rensa-gravitfyll."""
-        try:
-            # Rensa bara animationer som är klara
-            now = self.loop.time()
-            self._fade_out = {k: v for k, v in self._fade_out.items()
-                              if now - v[0] < FADE_DURATION}
+    def _start_anim(self):
+        self.processing = True
+        self._anim_tick()
 
-            matches = self._find_matches()
-            if not matches:
-                self.processing = False
-                self.save_soon()
-                self.invalidate()
-                return
-
-            # gruppera matchade celler och skapa specialer
-            cleared = set()
-            for cells in matches:
-                sz = len(cells)
-                if sz >= 4:
-                    # valj en godis att gor till special
-                    sr, sc = cells[sz // 2]
-                    if sz >= 5:
-                        # 5+ = bomb (type 12)
-                        self.board[sr][sc] = 12
-                    else:
-                        # 4 = radrensare (type 10)
-                        self.board[sr][sc] = 10
-                for (mr, mc) in cells:
-                    cleared.add((mr, mc))
-
-            # hantera specialer fran matchade celler (iterativt)
-            changed = True
-            while changed:
-                changed = False
-                for (mr, mc) in list(cleared):
-                    t = self.board[mr][mc]
-                    if _is_special(t):
-                        st = _special_type(t)
-                        if st == 0:  # radrensare
-                            for cc in range(COLS):
-                                if (mr, cc) not in cleared:
-                                    cleared.add((mr, cc))
-                                    changed = True
-                        elif st == 1:  # kolumnrensare
-                            for rr in range(ROWS):
-                                if (rr, mc) not in cleared:
-                                    cleared.add((rr, mc))
-                                    changed = True
-                        elif st == 2:  # bomb
-                            for dr in range(-1, 2):
-                                for dc in range(-1, 2):
-                                    nr, nc = mr + dr, mc + dc
-                                    if 0 <= nr < ROWS and 0 <= nc < COLS:
-                                        if (nr, nc) not in cleared:
-                                            cleared.add((nr, nc))
-                                            changed = True
-
-            # berakna poang och tid
-            points = len(cleared) * 10
-            match_sizes = self._get_match_sizes(matches)
-            time_gain = 0
-            for sz in match_sizes:
-                if sz >= 5:
-                    time_gain += TIME_5
-                elif sz == 4:
-                    time_gain += TIME_4
-                else:
-                    time_gain += TIME_3
-            # bonus for specialer
-            has_special = any(_is_special(self.board[mr][mc]) for (mr, mc) in cleared)
-            if has_special:
-                time_gain += TIME_SPECIAL
-
-            self.time_left = min(self.time_left + time_gain, MAX_TIME)  # max
-            self.score += points
-
-            # Starta fade-out animation (lagra candy-typ for att rita den korrekt)
-            now = self.loop.time()
-            for (mr, mc) in cleared:
-                self._fade_out[(mr, mc)] = (now, self.board[mr][mc])
-
-            # Rensa celler
-            for (mr, mc) in cleared:
-                self.board[mr][mc] = -1
-
-            # Rita rensade
-            cleared_rects = [_cell_rect(r, c) for (r, c) in cleared]
-            union_rect = cleared_rects[0]
-            for rect in cleared_rects[1:]:
-                union_rect = sdk.union(union_rect, rect)
-            self.invalidate(union_rect)
-
-            # Gravitation: lat godisar falla (utan animation)
-            self._apply_gravity()
-
-            # Fyll tomrum med nya godisar (utan animation)
-            self._fill_gaps()
-
-            # Rita bradets
-            self.invalidate(BOARD)
-            self.invalidate(SCORE)
-            self.invalidate(TIME_BAR)
-
-            # Nasta cascade-steg - snabbare för bättre flyt
-            self.later('cascade', 0.08, self._cascade)
-        except Exception as e:
-            self.log('KRASH cascade: %s' % e)
+    def _anim_tick(self):
+        if not self.processing:
+            return
+        now = self.loop.time()
+        self._fade_out = {k: v for k, v in self._fade_out.items() if now - v[0] < FADE_DURATION}
+        self._falling = {k: v for k, v in self._falling.items() if now - v[1] < FALL_DURATION}
+        self.invalidate(BOARD)
+        matches = self._find_matches()
+        if matches and not self._falling and not self._fade_out:
+            self._do_clear(matches)
+        if self._falling or self._fade_out or matches:
+            self.later('anim', 0.05, self._anim_tick)
+        else:
             self.processing = False
+            self.save_soon()
             self.invalidate()
 
-    def _get_match_sizes(self, matches):
-        """Ger listan med match-storlekar."""
-        return [len(m) for m in matches]
+    def _do_clear(self, matches):
+        cleared = set()
+        for cells in matches:
+            sz = len(cells)
+            if sz >= 4:
+                sr, sc = cells[sz // 2]
+                self.board[sr][sc] = 12 if sz >= 5 else 10
+            for (mr, mc) in cells:
+                cleared.add((mr, mc))
+        changed = True
+        while changed:
+            changed = False
+            for (mr, mc) in list(cleared):
+                t = self.board[mr][mc]
+                if _is_special(t):
+                    st = _special_type(t)
+                    if st == 0:
+                        for cc in range(COLS):
+                            if (mr, cc) not in cleared:
+                                cleared.add((mr, cc)); changed = True
+                    elif st == 1:
+                        for rr in range(ROWS):
+                            if (rr, mc) not in cleared:
+                                cleared.add((rr, mc)); changed = True
+                    elif st == 2:
+                        for dr in range(-1, 2):
+                            for dc in range(-1, 2):
+                                nr, nc = mr + dr, mc + dc
+                                if 0 <= nr < ROWS and 0 <= nc < COLS and (nr, nc) not in cleared:
+                                    cleared.add((nr, nc)); changed = True
 
-    def _apply_gravity(self):
-        """Lat godisar falla ner."""
+        points = len(cleared) * 10
+        time_gain = 0
+        for cells in matches:
+            sz = len(cells)
+            time_gain += TIME_5 if sz >= 5 else TIME_4 if sz == 4 else TIME_3
+        if any(_is_special(self.board[mr][mc]) for (mr, mc) in cleared):
+            time_gain += TIME_SPECIAL
+        self.time_left = min(self.time_left + time_gain, MAX_TIME)
+        self.score += points
+
+        now = self.loop.time()
+        for (mr, mc) in cleared:
+            self._fade_out[(mr, mc)] = (now, self.board[mr][mc])
+            self.board[mr][mc] = -1
+        self._apply_gravity_anim(now)
+        self._fill_gaps_anim(now)
+        self.invalidate(BOARD); self.invalidate(HUD_TOP); self.invalidate(TIME_BAR)
+
+    def _apply_gravity_anim(self, now):
         for c in range(COLS):
-            write_pos = ROWS - 1
+            write = ROWS - 1
             for r in range(ROWS - 1, -1, -1):
                 if self.board[r][c] >= 0:
-                    self.board[write_pos][c] = self.board[r][c]
-                    write_pos -= 1
-            for r in range(write_pos, -1, -1):
+                    if write != r:
+                        self._falling[(write, c)] = (r, now)
+                    self.board[write][c] = self.board[r][c]
+                    write -= 1
+            for r in range(write, -1, -1):
                 self.board[r][c] = -1
 
-    def _fill_gaps(self):
-        """Fyll tomma rutor med nya godisar fran ovan."""
+    def _fill_gaps_anim(self, now):
         for c in range(COLS):
-            for r in range(ROWS):
+            n = 0
+            for r in range(ROWS - 1, -1, -1):
                 if self.board[r][c] < 0:
                     self.board[r][c] = self.rng.randrange(0, 6)
+                    self._falling[(r, c)] = (-1 - n, now)
+                    n += 1
 
     # ---- match-detektion ----
     def _find_matches(self, board=None):
-        """Hitta alla horisontella och vertikala matches (3+)."""
         if board is None:
             board = self.board
         matches = []
-        # horisontella
         for r in range(ROWS):
             count = 1
             for c in range(1, COLS):
@@ -466,8 +381,6 @@ class Game(sdk.GameBase):
                     count = 1
             if count >= 3:
                 matches.append([(r, COLS - count + i) for i in range(count)])
-
-        # vertikala
         for c in range(COLS):
             count = 1
             for r in range(1, ROWS):
@@ -479,79 +392,69 @@ class Game(sdk.GameBase):
                     count = 1
             if count >= 3:
                 matches.append([(ROWS - count + i, c) for i in range(count)])
-
         return matches
 
     # ---- ritning ----
     def paint(self, img, rect):
-        # HUD: poang
-        if sdk.meets(rect, HUD):
-            sdk.fill(img, HUD, sdk.CARD)
-            sdk.text(img, PAD + 4, 114, 'Poang', 400, 22, sdk.MUTED)
-            sdk.text(img, PAD + 4, 136, str(self.score), 300, 36, sdk.TEXT)
+        if sdk.meets(rect, HUD_TOP):
+            sdk.fill(img, HUD_TOP, sdk.CARD)
+            sdk.text(img, PAD + 4, 104, 'Poang %d' % self.score, 400, 20, sdk.TEXT)
+            sdk.centered(img, 512, 104, 'Rekord %d' % self.best, 400, 18, sdk.MUTED)
 
-        # Tidslinje
         if sdk.meets(rect, TIME_BAR):
             sdk.fill(img, TIME_BAR, sdk.CARD)
             sdk.fill(img, TIME_BAR_BG, (40, 40, 40))
-            # fyllnad
-            pct = self.time_left / INIT_TIME
+            pct = max(0.0, min(1.0, self.time_left / INIT_TIME))
             fill_w = int((TIME_BAR_BG[2] - TIME_BAR_BG[0]) * pct)
-            if self.time_left < 1000:
-                col = sdk.RED
-            elif self.time_left < 2000:
-                col = sdk.WARN
-            else:
-                col = sdk.GREEN
+            col = sdk.RED if self.time_left < 1000 else sdk.WARN if self.time_left < 2000 else sdk.GREEN
             sdk.fill(img, (TIME_BAR_BG[0], TIME_BAR_BG[1], TIME_BAR_BG[0] + fill_w, TIME_BAR_BG[3]), col)
-            # text
-            sdk.text(img, TIME_BAR_BG[0], TIME_BAR_BG[1] + 4, 'Tid', 400, 14, sdk.TEXT)
-            sdk.text(img, TIME_BAR_BG[2], TIME_BAR_BG[1] + 4, '%.1f s' % (self.time_left / 100), 400, 14, sdk.TEXT, anchor='rs')
+            sdk.text(img, TIME_BAR_BG[0] + 4, TIME_BAR_BG[1] + 11, 'Tid', 400, 13, sdk.TEXT)
+            sdk.text(img, TIME_BAR_BG[2] - 4, TIME_BAR_BG[1] + 11, '%.1f s' % (self.time_left / 100), 400, 13, sdk.TEXT, anchor='rs')
 
-        # Starta om-knapp
         if sdk.meets(rect, RESTART):
-            sdk.button(img, RESTART, '↻ Om', 'normal', self.pressed == 'restart', size=20)
+            sdk.button(img, RESTART, 'Om', 'normal', self.pressed == 'restart', size=18)
 
-        # Brade
         if sdk.meets(rect, BOARD):
             sdk.fill(img, sdk.clip(rect, BOARD), sdk.CARD)
             now = self.loop.time()
-
             for r in range(ROWS):
                 for c in range(COLS):
                     t = self.board[r][c]
-
                     cx, cy = _cell_center(r, c)
-
-                    # Kontrollera animationer (FADE MASTE KOLLAS FORST - oavsett om t ar -1)
                     is_fading = (r, c) in self._fade_out
-
-                    # Om ej klarbar och ingen animation, hoppa over
-                    if not _is_clearable(t) and not is_fading:
+                    is_falling = (r, c) in self._falling
+                    if not _is_clearable(t) and not is_fading and not is_falling:
                         continue
-
-                    # Rita markerad godis med ljus bakgrund och gul kant
                     if self.selected == (r, c) and not is_fading:
                         sdk.fill(img, (BX + c * CELL, BY + r * CELL, BX + (c + 1) * CELL, BY + (r + 1) * CELL), (60, 60, 80))
-                        r2 = CELL // 2 - 4
-                        sdk.circle(img, cx - r2 - 2, cy - r2 - 2, (r2 + 2) * 2, sdk.YELLOW)
-
-                    # Bestam vilken funktion som ska anvandas
                     if is_fading:
-                        start_time, candy_type = self._fade_out[(r, c)]
-                        fade_time = now - start_time
-                        if fade_time < FADE_DURATION:
-                            # Rita den ursprungliga godisen (inte den som finns pa bradet nu)
-                            _draw_fading_candy(img, cx, cy, candy_type, CELL - 8, 0)
-                            continue  # Animering pagaende, hoppa over resten
-                        else:
-                            del self._fade_out[(r, c)]
-                            # Fade klar, fortsatt till normal ritning nedan
-
-                    # Normal ritning (efter animation eller ingen animation)
+                        st, ct = self._fade_out[(r, c)]
+                        if now - st < FADE_DURATION:
+                            _draw_candy(img, cx, cy, ct, CELL - 8)
+                            continue
+                        del self._fade_out[(r, c)]
+                    if is_falling:
+                        start_r, st = self._falling[(r, c)]
+                        if now - st < FALL_DURATION:
+                            p = (now - st) / FALL_DURATION
+                            ease = 1 - (1 - p) ** 3
+                            sy = BY + start_r * CELL + CELL // 2
+                            ey = cy
+                            dy = sy + (ey - sy) * ease
+                            rr = (CELL - 8) // 2
+                            dy = max(dy, BY + rr)   # ritar aldrig over HUD
+                            _draw_candy(img, cx, dy, t, CELL - 8)
+                            continue
+                        del self._falling[(r, c)]
                     _draw_candy(img, cx, cy, t, CELL - 8)
 
-        # Startskarm / game over overlay
+        if sdk.meets(rect, DEBUG):
+            sdk.fill(img, DEBUG, (20, 20, 30))
+            msg = '%s | proc=%s fall=%d fade=%d match=%d | sel=%s' % (
+                self._last, self.processing, len(self._falling), len(self._fade_out),
+                len(self._find_matches()), self.selected)
+            sdk.text(img, PAD + 4, 588, msg, 400, 12, (120, 255, 120))
+
         if not self.running or self.game_over:
             if sdk.meets(rect, OVERLAY):
                 sdk.fill(img, sdk.clip(rect, OVERLAY), sdk.BG)
@@ -566,13 +469,7 @@ class Game(sdk.GameBase):
                     sdk.centered(img, 512, 210, 'Candy Fall', 500, 36, sdk.BLUE_L)
                     sdk.centered(img, 512, 255, 'Matcha 3+ godisar', 400, 22, sdk.MUTED)
                     sdk.centered(img, 512, 285, 'for att fa tid!', 400, 22, sdk.MUTED)
-                # Start-knapp
                 sdk.button(img, START, 'Start', 'primary', self.pressed == 'start', size=28)
-
-        # Rekord
-        if sdk.meets(rect, (PAD, 430, 400, 470)):
-            if self.best > 0:
-                sdk.text(img, PAD, 460, 'Rekord: %d' % self.best, 400, 20, sdk.MUTED)
 
 
 def draw_icon(im):
@@ -591,6 +488,5 @@ def status(data):
         if best:
             return 'Rekord %d' % best, False
     if data.get('running') and not data.get('game_over'):
-        score = data.get('score', 0)
-        return 'Pågaende · %d' % score, True
+        return 'Pagaende · %d' % data.get('score', 0), True
     return None
