@@ -53,7 +53,6 @@ SPECIAL_COLORS = [
 
 # --- tid (allt i centisekunder = heltal) ---
 INIT_TIME = 9000                           # starttid (90s * 100)
-DRAIN = 50                                 # centisekunder per sekund (snabbare dränering)
 TIME_3 = 150                               # tid for 3-match (1.5s)
 TIME_4 = 250                               # tid for 4-match (2.5s)
 TIME_5 = 400                               # tid for 5-match (4s)
@@ -139,7 +138,6 @@ class Game(sdk.GameBase):
         self.best = 0
         self.board = [[-1] * COLS for _ in range(ROWS)]
         self.selected = None          # vald godis (r, c) eller None
-        self._drag_r = self._drag_c = None  # drar mellan celler
         self.processing = False       # blockerar input under cascade
         self.running = False
         self.score = 0
@@ -148,7 +146,7 @@ class Game(sdk.GameBase):
         self._timer_active = False
 
         # Animationer
-        self._fade_out = {}           # {(r,c): start_time} - godisar som forsvinner
+        self._fade_out = {}           # {(r,c): (start_time, candy_type)} - godisar som forsvinner
 
     # ---- sparfil ----
     def state(self):
@@ -199,16 +197,6 @@ class Game(sdk.GameBase):
                 self.save_soon()
                 self.invalidate()
             return
-        if len(name) >= 3 and name[0] == 'c':
-            try:
-                rest = name[1:]
-                underscore_pos = rest.find('_')
-                if underscore_pos > 0:
-                    r = int(rest[:underscore_pos])
-                    c = int(rest[underscore_pos + 1:])
-                    self._tap_candy(r, c)
-            except Exception:
-                pass
 
     def on_down(self, x, y):
         try:
@@ -254,9 +242,8 @@ class Game(sdk.GameBase):
         self.running = True
         self.game_over = False
         self.score = 0
-        self.time_left = INIT_TIME    # 6000 cs = 60s
+        self.time_left = INIT_TIME    # 9000 cs = 90s
         self.processing = False
-        self.dragging = None
         self._fade_out.clear()
         self._fill_board()
         self._start_timer()
@@ -321,7 +308,7 @@ class Game(sdk.GameBase):
             # Rensa bara animationer som är klara
             now = self.loop.time()
             self._fade_out = {k: v for k, v in self._fade_out.items()
-                              if now - v < FADE_DURATION}
+                              if now - v[0] < FADE_DURATION}
 
             matches = self._find_matches()
             if not matches:
@@ -392,10 +379,10 @@ class Game(sdk.GameBase):
             self.time_left = min(self.time_left + time_gain, MAX_TIME)  # max
             self.score += points
 
-            # Starta fade-out animation
+            # Starta fade-out animation (lagra candy-typ for att rita den korrekt)
             now = self.loop.time()
             for (mr, mc) in cleared:
-                self._fade_out[(mr, mc)] = now
+                self._fade_out[(mr, mc)] = (now, self.board[mr][mc])
 
             # Rensa celler
             for (mr, mc) in cleared:
@@ -538,10 +525,11 @@ class Game(sdk.GameBase):
 
                     # Bestam vilken funktion som ska anvandas
                     if is_fading:
-                        fade_time = now - self._fade_out[(r, c)]
+                        start_time, candy_type = self._fade_out[(r, c)]
+                        fade_time = now - start_time
                         if fade_time < FADE_DURATION:
-                            alpha = int(100 * (1 - fade_time / FADE_DURATION))
-                            _draw_fading_candy(img, cx, cy, t, CELL - 8, alpha)
+                            # Rita den ursprungliga godisen (inte den som finns pa bradet nu)
+                            _draw_fading_candy(img, cx, cy, candy_type, CELL - 8, 0)
                             continue  # Animering pagaende, hoppa over resten
                         else:
                             del self._fade_out[(r, c)]
