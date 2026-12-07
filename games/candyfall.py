@@ -173,6 +173,14 @@ class Game(sdk.GameBase):
         self.game_over = bool(d.get('game_over', False))
 
     # ---- input ----
+    def on_open(self):
+        # Om spelet återställts från sparfil med matches på brädet (sparat mitt i en
+        # cascade), lös dem automatiskt så att inga matchbara rader ligger kvar.
+        if self.running and not self.game_over:
+            if self._find_matches():
+                self.processing = True
+                self.later('cascade', 0.08, self._cascade)
+
     def on_close(self):
         self.cancel('timer')
         self._timer_active = False
