@@ -276,6 +276,11 @@ class Game(sdk.GameBase):
             self.time_left = 0
             self._game_over()
             return
+        # Säkerhetsnät: om brädet i vilo har matches (t.ex. från sparfil) som inte
+        # redan håller på attcasaderas, lös dem nu så inga matchbara rader ligger kvar.
+        if not self.processing and self._find_matches():
+            self.processing = True
+            self.later('cascade', 0.08, self._cascade)
         # rita om tidslinjen
         self.invalidate(TIME_BAR)
         self.invalidate(SCORE)
