@@ -81,18 +81,35 @@ def _is_clearable(t):
 
 
 def _draw_candy(img, cx, cy, t, size):
+    """Olika basform per typ (cirkel/kvadrat/piller/kors) + färg. Special har egen kant."""
     r = size // 2 - 2
     col = _candy_color(t)
-    sdk.circle(img, cx - r - 1, cy - r - 1, (r + 1) * 2, (30, 30, 30))
-    sdk.circle(img, cx - r, cy - r, r * 2, col)
-    if t == 10:
+    if t == 10:   # radrensare
         sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 255, 255))
-    elif t == 11:
+        sdk.circle(img, cx - r, cy - r, r * 2, col)
+        return
+    if t == 11:   # kolumnrensare
         sdk.circle(img, cx - r - 3, cy - r - 3, (r + 3) * 2, (100, 255, 100))
         sdk.circle(img, cx - r, cy - r, r * 2, col)
-    elif t == 12:
-        sdk.circle(img, cx - r, cy - r, r * 2, (50, 50, 50))
+        return
+    if t == 12:   # bomb
         sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 50, 50))
+        sdk.circle(img, cx - r, cy - r, r * 2, (50, 50, 50))
+        return
+
+    if t == 0:      # röd - cirkel
+        sdk.circle(img, cx - r, cy - r, r * 2, col)
+    elif t == 1:    # blå - kvadrat (skarpa hörn)
+        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, 0, col)
+    elif t == 2:    # grön - rundad kvadrat
+        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, r // 2, col)
+    elif t == 3:    # gul - horisontell pill
+        sdk.rbox(img, cx - r, cy - r // 2, cx + r, cy + r // 2, r // 2, col)
+    elif t == 4:    # lila - vertikal pill
+        sdk.rbox(img, cx - r // 2, cy - r, cx + r // 2, cy + r, r // 2, col)
+    elif t == 5:    # orange - kors
+        sdk.rbox(img, cx - r // 3, cy - r, cx + r // 3, cy + r, 3, col)
+        sdk.rbox(img, cx - r, cy - r // 3, cx + r, cy + r // 3, 3, col)
 
 
 def _cell_rect(r, c):
@@ -209,6 +226,8 @@ class Game(sdk.GameBase):
 
     # ---- nytt spel ----
     def _new_game(self):
+        self.cancel('timer')
+        self.cancel('anim')
         self.running = True
         self.game_over = False
         self.score = 0
@@ -281,18 +300,23 @@ class Game(sdk.GameBase):
     def _anim_tick(self):
         if not self.processing:
             return
-        now = self.loop.time()
-        self._fade_out = {k: v for k, v in self._fade_out.items() if now - v[0] < FADE_DURATION}
-        self._falling = {k: v for k, v in self._falling.items() if now - v[1] < FALL_DURATION}
-        self.invalidate(BOARD)
-        matches = self._find_matches()
-        if matches and not self._falling and not self._fade_out:
-            self._do_clear(matches)
-        if self._falling or self._fade_out or matches:
-            self.later('anim', 0.05, self._anim_tick)
-        else:
+        try:
+            now = self.loop.time()
+            self._fade_out = {k: v for k, v in self._fade_out.items() if now - v[0] < FADE_DURATION}
+            self._falling = {k: v for k, v in self._falling.items() if now - v[1] < FALL_DURATION}
+            self.invalidate(BOARD)
+            matches = self._find_matches()
+            if matches and not self._falling and not self._fade_out:
+                self._do_clear(matches)
+            if self._falling or self._fade_out or matches:
+                self.later('anim', 0.05, self._anim_tick)
+            else:
+                self.processing = False
+                self.save_soon()
+                self.invalidate()
+        except Exception as e:
+            self.log('KRASH anim: %s' % e)
             self.processing = False
-            self.save_soon()
             self.invalidate()
 
     def _do_clear(self, matches):
@@ -440,7 +464,7 @@ class Game(sdk.GameBase):
                             ease = 1 - (1 - p) ** 3
                             sy = BY + start_r * CELL + CELL // 2
                             ey = cy
-                            dy = sy + (ey - sy) * ease
+                            dy = int(sy + (ey - sy) * ease)   # PIL kraver heltal!
                             rr = (CELL - 8) // 2
                             dy = max(dy, BY + rr)   # ritar aldrig over HUD
                             _draw_candy(img, cx, dy, t, CELL - 8)
