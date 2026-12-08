@@ -538,7 +538,8 @@ def draw_welcome(img, url, ip=None):
 
 # ---------------------------------------------------------------- inställningssidan (kugghjulet)
 # Överst: kortet med QR-kod, adress och hur man startar panelen igen (vänster) och knapparna Uppdatera, Starta om,
-# Stäng av och Avsluta (höger). Underst: två reglage, ljusstyrka och tid tills skärmen släcks.
+# Stäng av och Avsluta (höger). Underst: två reglage, ljusstyrka (med två kulor när skärmen ska dimmas: dimmad och tänd)
+# och tid tills skärmen dimmas eller släcks.
 SET_LEFT = (16, 86, 636, 378)
 # fyra knappar i högerkolumnen (64 px höga, 12 px mellan): Uppdatera (med versionsnumret) överst, sedan Starta om,
 # Stäng av och Avsluta. Spelet har fått en egen ikon i överraden (GAME_RECT).
@@ -561,6 +562,7 @@ SL_TRACK = (52, 972)                # spårets ändar
 SL_CX0, SL_CX1 = 70, 954            # kulans mittpunkt längst till vänster och höger
 SLIDER_TEXT = ({'label': 'Ljusstyrka', 'icon': 'Brightness6'},
                {'label': 'Skärmen släcks efter', 'icon': 'MonitorOff'})
+SLIDER_LABEL_DIM = 'Skärmen dimmas eller släcks efter'      # rad 1 när skärmen får dimmas
 
 POWER_TEXT = {
     'update': {'icon': 'CloudDownload', 'label': 'Uppdatera', 'hint': 'Hämtar senaste versionen från GitHub',
@@ -700,20 +702,49 @@ def draw_sliders_card(img, available=True):
     clear(img, 40, SLIDER_ROWS[1], 984, SLIDER_ROWS[1] + 1, color=T.CARD_BORDER)
 
 
-def draw_slider_row(img, row, idx, active=False):
-    """En rad: ikon, namn, värde och reglaget. active: fingret ligger på reglaget."""
+def slider_knob_at(x, dim_idx, idx):
+    """Vilken av ljusstyrkans två kulor ett tryck vid x gäller: 'dim', 'bright' eller None om kulorna ligger på varandra
+    (då avgör riktningen fingret drar åt)."""
+    if dim_idx == idx:
+        at = slider_idx_at(0, x)
+        return None if at == idx else ('dim' if at < idx else 'bright')
+    return 'dim' if abs(x - slider_cx(0, dim_idx)) < abs(x - slider_cx(0, idx)) else 'bright'
+
+
+def _knob(img, cx, cy, active, color):
+    r = 19 if active else 16
+    circle(img, cx - r, cy - r, 2 * r, T.BLUE_L if active else color)
+
+
+def draw_slider_row(img, row, idx, active=False, dim_idx=None, label=None):
+    """En rad: ikon, namn, värde och reglaget. active: fingret ligger på reglaget (för ljusstyrkan med två kulor:
+    'dim' eller 'bright'). dim_idx: läget för den dimmade ljusstyrkan, None = bara en kula."""
     y0 = SLIDER_ROWS[row]
     clear(img, *SLIDER_ROW_RECT[row], color=T.CARD)
     tx = SLIDER_TEXT[row]
     icon(img, tx['icon'], 28, 40, y0 + 14, T.MUTED)
-    text(img, 80, y0 + 36, tx['label'], 500, 21, T.TEXT)
-    text(img, 984, y0 + 36, slider_text(row, idx), 500, 24, T.BLUE_L if active else T.TEXT, anchor='rs')
+    text(img, 80, y0 + 36, label or tx['label'], 500, 21, T.TEXT)
     cy = y0 + 62
     cx = slider_cx(row, idx)
     rbox(img, SL_TRACK[0], cy - 6, SL_TRACK[1], cy + 6, 6, T.SLIDER_EMPTY)
     rbox(img, SL_TRACK[0], cy - 6, cx + 1, cy + 6, 6, T.BLUE)
-    r = 19 if active else 16
-    circle(img, cx - r, cy - r, 2 * r, T.BLUE_L if active else T.TEXT)
+    if dim_idx is None:
+        text(img, 984, y0 + 36, slider_text(row, idx), 500, 24, T.BLUE_L if active else T.TEXT, anchor='rs')
+        _knob(img, cx, cy, bool(active), T.TEXT)
+        return
+    x = 984
+    for name, s, on in (('Tänd', slider_text(row, idx), active == 'bright'), ('Dimmad', slider_text(row, dim_idx), active == 'dim')):
+        text(img, x, y0 + 36, s, 500, 24, T.BLUE_L if on else T.TEXT, anchor='rs')
+        x -= text_width(s, 500, 24) + 10
+        text(img, x, y0 + 36, name, 400, 18, T.MUTED, anchor='rs')
+        x -= text_width(name, 400, 18) + 34
+    dx = slider_cx(row, dim_idx)
+    rbox(img, SL_TRACK[0], cy - 6, dx + 1, cy + 6, 6, T.BLUE_D)
+    knobs = [(dx, 'dim', T.MUTED), (cx, 'bright', T.TEXT)]
+    if active == 'dim':
+        knobs.reverse()                 # kulan under fingret överst
+    for kx, name, col in knobs:
+        _knob(img, kx, cy, active == name, col)
 
 
 # ---------------------------------------------------------------- frågan före Starta om / Stäng av / Avsluta

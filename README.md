@@ -36,7 +36,7 @@ och sedan `rm -rf /opt/dash-panel`. Panelens interna namn är `dash-panel` (kata
 | `/var/lib/dash-panel/game-data/` | spelens sparfiler, `<spel>.json` (rekord, pågående spel; kan tas bort utan följder) |
 | `/var/lib/dash-panel/games-sync.json` | vilka spelfiler som Uppdatera spel själv lagt dit (bara de tas bort när de försvinner ur GitHub) |
 | `/var/lib/dash-panel/game.json`, `sudoku.json` | äldre sparfiler (före version 1.4); Blockpussel och Sudoku tar över dem första gången och rör dem inte mer |
-| `/var/lib/dash-panel/settings.json` | skärmens ljusstyrka (10-100 %) och tid tills skärmen släcks (5-120 s), ställs in på inställningssidan |
+| `/var/lib/dash-panel/settings.json` | skärmens ljusstyrka tänd och dimmad (10-100 %) och tid tills skärmen dimmas eller släcks (5-120 s), ställs in på inställningssidan |
 | `/etc/systemd/system/dash-panel.service` | tjänsten som startar panelen vid uppstart |
 
 Programkoden ligger i `dashpanel/` (`ui.py` gränssnitt och pek, `views.py` ritning, `sysinfo.py` Wi-Fi-styrka och
@@ -137,6 +137,18 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
   eller knapp). Skärmen släcks inte medan man drar i ett reglage eller medan enheten stängs ned. När panelen stannar,
   hur det än sker, tänds skärmen igen så att konsolen syns (panelen gör det själv, tjänsten har en `ExecStopPost`
   som reserv). Finns ingen styrbar bakgrundsbelysning visas ett besked i stället för reglagen och skärmen släcks aldrig.
+- **Dimma i stället för att släcka** väljs på redigeringssidan under **Allmänt**, *Skärmen när ingen rört den* (`screen` i
+  konfigurationen). Standard är **Släck alltid** (`idle: "off"`), som beskrivs ovan. Med **Dimma ner** (`idle: "dim"`):
+  - Ljusstyrkans reglage på inställningssidan får två kulor: *Dimmad* (standard 20 %) och *Tänd*. Den dimmade nivån syns på
+    skärmen medan man drar i den. Kulorna går inte förbi varandra.
+  - Efter den inställda tiden dimmas skärmen om plattan har ström. På batteri (batteriets `status` är `Discharging`) och under
+    **släcktiderna** (`off_times`, högst fyra, får gå över midnatt) släcks den helt.
+  - Reglerna gäller även medan skärmen vilar: den släcks när en släcktid börjar eller sladden dras ur, och tänds dimmad när
+    tiden är slut eller sladden sätts i (bytet mellan ström och batteri märks inom ca 20 s).
+  - **Visa när skärmen är dimmad** (`idle_tab`, flikens id) byter till en vald flik, till exempel temperaturer eller en graf.
+    Utan val står sidan kvar. Ett spel som visades pausas och sparas om en flik är vald.
+  - Första trycket höjer bara ljuset och går tillbaka till sidan man senast var på (fliken, grafen för ett värde eller spelet).
+    Dimvyn för en lampa och inställningssidan lämnas, så där hamnar man på fliken.
 - **Wi-Fi-styrka** visas i procent (1-100) bredvid wifisymbolen i sidfoten på alla sidor. Den läses ur
   `/proc/net/wireless` var 5:e sekund (inget ändras i nät eller Wi-Fi) och räknas om från dBm: -100 dBm = 0 %,
   -50 dBm eller bättre = 100 %. Under 30 % blir siffran orange. Utan Wi-Fi-signal visas ingen siffra.
@@ -283,6 +295,7 @@ eller `/var/lib` och visar inget batteri om inget av detta anges.
 ## Prov
 
     python3 -m dashpanel.gamecheck games/blockpussel.py    # provar en enskild spelfil (se games/SKAPA-SPEL.md)
+    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka och reglaget med två kulor
     python3 update/tests/test_dash_update.py               # uppdateraren mot ett lokalt git-repo och en låtsas-systemctl
 
 På dash (när ingen sitter vid skärmen): `tools/fbshot.py` sparar en skärmbild av det som visas och

@@ -10,7 +10,8 @@ import os
 import time
 import traceback
 
-from . import __version__, colorui as CU, gamelib, gamesdk, graph as G, model, theme as T, views as V
+from . import __version__, colorui as CU, config as cfgmod, display as displaymod, gamelib, gamesdk, graph as G, model, \
+    theme as T, views as V
 from .gfx import H, W, fit, hex_rgb
 
 NAV_MAX_END = 802.0         # flikraden får inte nå klockan (klocka, spelikon och kugghjul sitter till höger)
@@ -44,7 +45,7 @@ class Panel(object):
         self.call_service = call_service        # async (domain, service, [entity_id], data|None) -> bool
         self._now_override = now_fn
         self.hints = hints or {}
-        self.display = self.hints.get('display')        # display.Display: ljusstyrka och tid tills skärmen släcks (eller None)
+        self.display = self.hints.get('display')        # display.Display: ljusstyrka, tid tills skärmen dimmas/släcks (eller None)
         self.log = log or (lambda *a: None)
         self.store = model.Store()
         self.pending = {}                       # entity_id -> {state, pct, deadline, seq}
@@ -71,8 +72,10 @@ class Panel(object):
         self._update_timer = None
         self._update_t0 = 0.0
         self.bye_failed = False
-        self.screen_off = False                 # bakgrundsbelysningen är släckt: nästa tryck väcker bara skärmen
+        self.idle = None                        # None (tänd) | 'dim' | 'off': i vila väcker nästa tryck bara skärmen
+        self._idle_from = None                  # sidan som visades när vilan började (dit går man tillbaka vid väckning)
         self.slider_active = None               # 0 (ljusstyrka) | 1 (släcktid) medan ett reglage dras
+        self.slider_knob = None                 # ljusstyrkans kula under fingret: bright | dim | None (inte avgjort)
         self._swallow = False                   # väckningstrycket ska inte räknas som tryck på något
         self._off_timer = None
         self._last_touch = 0.0
@@ -129,6 +132,9 @@ class Panel(object):
         self.stale_after = float(ui.get('stale_after', 4.0))
         self.sep = cfg['locale']['decimal_separator']
         self._clock = model.make_clock(cfg['locale']['timezone'])
+        scr = cfg['screen']
+        self.idle_mode, self.idle_tab = scr['idle'], scr['idle_tab']
+        self.off_times = [(cfgmod.minutes(t['from']), cfgmod.minutes(t['to'])) for t in scr['off_times']]
         if self.tab_idx >= len(cfg['tabs']):
             self.tab_idx = 0
         if self.screen == 'graph' and self.graph_item is not None and \
@@ -143,9 +149,11 @@ class Panel(object):
         self.touch = None
         self.pressed = None
         self.drag_pct = None
-        self.slider_active = None
+        self._drop_slider()
         if render:
             self.render_all()
+            if self.idle is not None:
+                self._go_idle(self._idle_kind())        # nya tider eller en annan sida gäller direkt, skärmen väcks inte
 
     def start(self):
         self._stopped = False
@@ -752,6 +760,7 @@ class Panel(object):
         self._clock_timer = None
         if self._stopped:
             return
+        self._idle_check()
         self.refresh()
         self._arm_clock()
 
@@ -764,7 +773,7 @@ class Panel(object):
                     self._swallow = False
                 return
             self._swallow = False               # nytt tryck utan att det förra släpptes: det förra gick förlorat
-        if self.screen_off:
+        if self.idle is not None:
             if kind == 'down':                  # första trycket tänder bara skärmen
                 self._swallow = True
                 self._wake()
@@ -932,7 +941,7 @@ class Panel(object):
             self._slider_move(y)
             return
         if t[0] == 'sset':
-            self._sset_move(t[1], x)
+            self._sset_down(t[1], x)
             return
         p = self._press_of(t)
         if p is not None:
@@ -1108,10 +1117,16 @@ class Panel(object):
         avail = self._sliders_on()
         self._put('sliders', avail, V.SET_SLIDERS, lambda: V.draw_sliders_card(img, avail))
         if avail:
+            dual = self._dual()
             for row in (0, 1):
                 idx, act = self._sset_idx(row), self.slider_active == row
-                self._put(('srow', row), (idx, act), V.SLIDER_ROW_RECT[row],
-                          lambda row=row, idx=idx, act=act: V.draw_slider_row(img, row, idx, act))
+                dim = self._dim_idx() if (dual and row == 0) else None
+                if act and dim is not None:
+                    act = self.slider_knob
+                label = V.SLIDER_LABEL_DIM if (dual and row == 1) else None
+                self._put(('srow', row), (idx, act, dim, label), V.SLIDER_ROW_RECT[row],
+                          lambda row=row, idx=idx, act=act, dim=dim, label=label:
+                          V.draw_slider_row(img, row, idx, act, dim, label))
         self._draw_footer(self.now())
 
     def _draw_confirm(self):
@@ -1155,6 +1170,7 @@ class Panel(object):
             self._dim_timer = None
         if self.screen not in ('settings', 'confirm'):
             return
+        self._drop_slider()
         self.screen = 'tab'
         self.touch = None
         self.pressed = None
@@ -1463,6 +1479,8 @@ class Panel(object):
             self._dim_timer = None
         g, kind = self.game, self.game_kind
         self.game, self.game_kind = None, None
+        if self._idle_from is not None:
+            self._idle_from['game'] = None      # gå inte tillbaka till ett trasigt spel när skärmen väcks
         self._games.pop(kind, None)
         if g is not None:
             try:
@@ -1530,12 +1548,17 @@ class Panel(object):
         if b != self._batt:
             self._batt = b
             self.request_refresh()
+        self._idle_check()                      # sladden drogs ur eller sattes i medan skärmen vilar
         self._batt_timer = self.loop.call_later(BATT_INTERVAL, self._batt_tick)
 
-    # ------------------------------------------------------------ skärmen: ljusstyrka, släcka och väcka
+    # ------------------------------------------------------------ skärmen: ljusstyrka, dimma, släcka och väcka
     def _sliders_on(self):
         """Reglagen visas bara om bakgrundsbelysningen går att styra."""
         return self.display is not None and self.display.can_blank
+
+    def _dual(self):
+        """Har ljusstyrkan två kulor (dimmad och tänd)? Bara när skärmen får dimmas."""
+        return self.idle_mode == 'dim'
 
     def _sset_idx(self, row):
         d = self.display
@@ -1543,26 +1566,58 @@ class Panel(object):
             return 0
         return V.slider_idx_of(row, d.brightness if row == 0 else d.off_after)
 
+    def _dim_idx(self):
+        return V.slider_idx_of(0, self.display.dim_level) if self.display is not None else 0
+
+    def _sset_down(self, row, x):
+        """Fingret sätts ned på ett reglage. För ljusstyrkan med två kulor gäller det den närmaste."""
+        self.slider_knob = 'bright'
+        if row == 0 and self._dual():
+            self.slider_knob = V.slider_knob_at(x, self._dim_idx(), self._sset_idx(0))
+            if self.slider_knob == 'dim' and self.display is not None:
+                self.display.screen_dim()       # visa den dimmade nivån medan kulan hålls
+        self._sset_move(row, x)
+
     def _sset_move(self, row, x):
-        """Fingret ligger på ett av reglagen på inställningssidan: ljusstyrkan syns direkt, släcktiden gäller när
-        fingret lyfts."""
+        """Fingret ligger på ett av reglagen på inställningssidan: ljusstyrkan (tänd eller dimmad) syns direkt,
+        släcktiden gäller när fingret lyfts."""
         d = self.display
         if d is None:
             return
-        idx = V.slider_idx_at(row, x)
-        changed = idx != self._sset_idx(row)
-        if changed:
-            v = V.slider_value(row, idx)
-            if row == 0:
-                d.set_brightness(v)
+        idx, knob = V.slider_idx_at(row, x), self.slider_knob
+        if row == 1:
+            changed = idx != self._sset_idx(1)
+            if changed:
+                d.set_off_after(V.slider_value(1, idx))
+        else:
+            cur, dim = self._sset_idx(0), self._dim_idx()
+            if knob is None and idx != cur:     # kulorna låg på varandra: riktningen avgör vilken som flyttas
+                knob = self.slider_knob = 'dim' if idx < cur else 'bright'
+            if knob == 'dim':
+                idx = min(idx, cur)
+                changed = idx != dim
+                if changed:
+                    d.set_dim(V.slider_value(0, idx))
+                    d.screen_dim()
             else:
-                d.set_off_after(v)
+                if self._dual():
+                    idx = max(idx, dim)         # kulorna går inte förbi varandra
+                changed = knob is not None and idx != cur
+                if changed:
+                    d.set_brightness(V.slider_value(0, idx))
         if changed or self.slider_active != row:
             self.slider_active = row
             self.request_refresh()
 
-    def _sset_up(self, row):
+    def _drop_slider(self):
+        """Släpper reglaget. Visades den dimmade nivån medan kulan drogs tänds skärmen som vanligt igen."""
+        if self.slider_active == 0 and self.slider_knob == 'dim' and self.display is not None:
+            self.display.screen_on()
         self.slider_active = None
+        self.slider_knob = None
+
+    def _sset_up(self, row):
+        self._drop_slider()
         d = self.display
         if d is not None:
             d.save()
@@ -1570,13 +1625,13 @@ class Panel(object):
         self.request_refresh(urgent=True)
 
     def _arm_off_timer(self):
-        """Släcker skärmen när off_after sekunder gått sedan senaste trycket (kollar i klockan när tiden är ute,
+        """Skärmen går i vila när off_after sekunder gått sedan senaste trycket (kollar i klockan när tiden är ute,
         så trycken i sig inte behöver röra timern)."""
         if self._off_timer is not None:
             self._off_timer.cancel()
             self._off_timer = None
         d = self.display
-        if d is None or not d.can_blank or self.screen_off or self._stopped:
+        if d is None or not d.can_blank or self.idle is not None or self._stopped:
             return
         delay = max(0.05, self._last_touch + d.off_after - self.loop.time())
         self._off_timer = self.loop.call_later(delay, self._off_tick)
@@ -1584,34 +1639,104 @@ class Panel(object):
     def _off_tick(self):
         self._off_timer = None
         d = self.display
-        if self._stopped or d is None or self.screen_off:
+        if self._stopped or d is None or self.idle is not None:
             return
         if (self.loop.time() - self._last_touch + 0.02 < d.off_after or self.slider_active is not None
                 or self.screen == 'bye'):
             self._arm_off_timer()               # trycktes nyss, ett reglage dras eller enheten stängs ned: vänta
             return
-        self._go_dark()
+        self._go_idle(self._idle_kind())
 
-    def _go_dark(self):
-        """Släcker skärmen. Först tillbaka till flikarna, så att nästa tryck möter en lugn skärm och inte en fråga
-        om omstart eller ett reglage."""
+    def _on_battery(self):
+        fn = self.hints.get('on_battery')
+        return bool(fn()) if fn is not None else False
+
+    def _idle_kind(self):
+        """'dim' eller 'off' enligt inställningen, klockan och om enheten går på batteri just nu."""
+        now = self.now()
+        return displaymod.idle_kind(self.idle_mode, self.off_times, now.hour * 60 + now.minute, self._on_battery())
+
+    def _idle_check(self):
+        """Medan skärmen vilar: en släcktid började eller tog slut, eller sladden drogs ur eller sattes i."""
+        if self.idle is None or self._stopped:
+            return
+        kind = self._idle_kind()
+        if kind != self.idle:
+            self._go_idle(kind)
+
+    def _go_idle(self, kind):
+        """Skärmen vilar: dimmad (kind 'dim', eventuellt med en vald sida) eller släckt ('off'). Sidan som visades minns
+        vi till väckningen; frågor och reglage lämnas först, så att man aldrig väcks till en fråga om omstart."""
         if self._dim_timer is not None:
             self._dim_timer.cancel()
             self._dim_timer = None
-        if self.screen not in ('tab', 'game'):          # spelet står kvar (ofarligt att trycka i, sparas om det lämnas)
+        self.touch = None
+        self.pressed = None
+        self.drag_pct = None
+        if self._idle_from is None:
+            self._drop_slider()
+            if self.screen not in ('tab', 'game', 'graph'):     # spelet och grafen står kvar
+                self.screen = 'tab'
+                self.render_all()
+            tabs = self.cfg['tabs']
+            self._idle_from = {'idx': self.tab_idx, 'tab': tabs[self.tab_idx]['id'] if tabs else None,
+                               'game': self.game_kind if self.screen == 'game' else None,
+                               'graph': (self.graph_item, self._graph_tab) if self.screen == 'graph' else None}
+        self.idle = kind
+        if kind == 'off':
+            self.display.screen_off()
+            return
+        self.display.screen_dim()
+        i = self._tab_index(self.idle_tab)
+        if i is None:
+            self._restore_view()                # ingen sida vald: det som visades står kvar
+        elif self.screen != 'tab' or self.tab_idx != i:
+            if self.screen == 'game':
+                self._close_game()              # sparas och pausas, öppnas igen vid väckning
             self.screen = 'tab'
-            self.touch = None
-            self.pressed = None
-            self.drag_pct = None
-            self.slider_active = None
+            self.graph_item = None
+            self.tab_idx = i
             self.render_all()
-        self.screen_off = True
-        self.display.screen_off()
+
+    def _tab_index(self, tab_id):
+        for i, t in enumerate(self.cfg['tabs']):
+            if tab_id and t['id'] == tab_id:
+                return i
+        return None
+
+    def _restore_view(self):
+        """Tillbaka till sidan som visades innan skärmen gick i vila (ritar bara om ifall något annat visas)."""
+        v = self._idle_from
+        if v is None:
+            return
+        i = self._tab_index(v['tab'])
+        if i is None:                           # fliken är borttagen sedan dess
+            i = v['idx'] if v['idx'] < len(self.cfg['tabs']) else 0
+        if v['game']:
+            if self.screen == 'game' or self._switch_game(v['game']):
+                self.tab_idx = i
+                if self._dim_timer is not None:
+                    self._dim_timer.cancel()
+                    self._dim_timer = None
+                return
+        item, gtab = v['graph'] or (None, 0)
+        if item is not None and item['entity_id'] not in cfgmod.entity_ids(self.cfg):
+            item = None
+        screen = 'graph' if item is not None else 'tab'
+        if self.screen == screen and self.tab_idx == i:
+            return
+        self.screen, self.tab_idx, self.graph_item = screen, i, item
+        self._graph_tab = gtab
+        self.render_all()
 
     def _wake(self):
-        self.screen_off = False
+        """Tänder skärmen med den vanliga ljusstyrkan och går tillbaka till sidan man senast var på."""
+        self.idle = None
         if self.display is not None:
             self.display.screen_on()
+        self._restore_view()
+        self._idle_from = None
+        self._arm_dim_timer()
         self._arm_off_timer()
 
     # ------------------------------------------------------------ grafer

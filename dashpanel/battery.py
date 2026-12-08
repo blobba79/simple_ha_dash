@@ -37,6 +37,7 @@ FULL_UV = int(os.environ.get('DASH_BATT_FULL_UV', 4000000))     # vilospänning 
 EMPTY_UV = int(os.environ.get('DASH_BATT_EMPTY_UV', 3300000))   # vilospänning som räknas som 0 %
 R_MOHM = int(os.environ.get('DASH_BATT_R_MOHM', 170))           # cellens inre resistans i milliohm (uppmätt 130-180)
 WINDOW = 5                  # antal avläsningar som medianen tas över
+POWER_SAMPLES = 2           # så många avläsningar i rad innan bytet mellan ström och batteri räknas (skärmen släcks på batteri)
 HOLD_SAMPLES = 6            # så många avläsningar i rad måste statusen ha ändrats innan sidfoten följer med
 DEADBAND = 2                # procentsiffran flyttas först när den ändrats så här mycket (utom 0 och 100)
 FULL_SNAP = int(os.environ.get('DASH_BATT_FULL_SNAP', 85))      # lägsta nivå (%) som får visas som "100 % Full"
@@ -157,6 +158,8 @@ class BatteryMeter(object):
         self._cand_n = 0
         self._pct = None
         self._snap = False
+        self.on_battery = False         # går enheten på batteriet just nu? (snabbare än sidfotens debounceade läge)
+        self._power_n = None
 
     def _raw(self):
         if self._read is not None:
@@ -166,6 +169,18 @@ class BatteryMeter(object):
         p = self.path or find_battery(self.root)
         return read_battery(p)
 
+    def _note_power(self, discharging):
+        """Bara "Discharging" betyder att enheten går på batteri: med nätdelen i visas "Not charging" när laddningen
+        är pausad, och laddarens egen post i sysfs (axp20x-usb) säger "offline" på dash även när den laddar."""
+        if self._power_n is None:                       # första avläsningen gäller direkt
+            self.on_battery, self._power_n = discharging, 0
+        elif discharging == self.on_battery:
+            self._power_n = 0
+        else:
+            self._power_n += 1
+            if self._power_n >= POWER_SAMPLES:
+                self.on_battery, self._power_n = discharging, 0
+
     def sample(self):
         """En avläsning. Anropas med jämna mellanrum (panelen gör det var 10:e sekund)."""
         r = self._raw()
@@ -174,8 +189,10 @@ class BatteryMeter(object):
             self._state = self._cand = self._pct = None
             self._cand_n = 0
             self._snap = False
+            self.on_battery, self._power_n = False, None
             return None
         status, v, i = r
+        self._note_power(status == 'Discharging')
         self._rest.append(rest_voltage(v, i, status))
         med = sorted(self._rest)[len(self._rest) // 2]
         p = percent(med)

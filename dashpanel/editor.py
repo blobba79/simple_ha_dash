@@ -69,8 +69,9 @@ def editable(cfg):
     return {'tabs': cfg['tabs'],
             'locale': {'decimal_separator': cfg['locale']['decimal_separator']},
             'ui': {'dim_step': ui['dim_step'], 'dim_timeout': ui['dim_timeout']},
+            'screen': cfg['screen'],
             'limits': {'tabs': cfgmod.MAX_TABS, 'lamps': cfgmod.MAX_LAMPS, 'lamps_no_all': cfgmod.MAX_LAMPS_NO_ALL,
-                       'sensors': cfgmod.MAX_SENSORS, 'graph': cfgmod.MAX_GRAPH},
+                       'sensors': cfgmod.MAX_SENSORS, 'graph': cfgmod.MAX_GRAPH, 'off_times': cfgmod.MAX_OFF_TIMES},
             'graph_hours': list(cfgmod.GRAPH_HOURS),
             'icons': list(cfgmod.TAB_ICONS),
             'domains': {'lights': list(cfgmod.BUTTON_DOMAINS), 'sensors': list(cfgmod.VALUE_DOMAINS),
@@ -83,7 +84,7 @@ def export_doc(cfg):
     e = editable(cfg)
     return {'simple_ha_dash_config': 1, 'version': __version__,
             'exported': datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
-            'tabs': e['tabs'], 'locale': e['locale'], 'ui': e['ui']}
+            'tabs': e['tabs'], 'locale': e['locale'], 'ui': e['ui'], 'screen': e['screen']}
 
 
 def hidden_ids(registry):
@@ -413,6 +414,8 @@ class EditServer(object):
             for k in ('dim_step', 'dim_timeout'):
                 if k in ui:
                     new['ui'][k] = ui[k]
+        if isinstance(data.get('screen'), dict):
+            new['screen'] = data['screen']
         cfg, warns = cfgmod.normalize(new)
         try:
             cfgmod.save(cfg, app.config_path)

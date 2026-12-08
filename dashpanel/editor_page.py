@@ -122,6 +122,12 @@ svg.i.inl { display: inline-block; vertical-align: -4px; }
 .card > .hd .sub { font-size: 13px; color: var(--muted); }
 .card > .bd { padding: 8px 16px 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
+.sect { margin-top: 18px; }
+.sect > .lab { font-size: 12px; color: var(--muted); padding-left: 2px; margin-bottom: 6px; }
+.trow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.trow input { flex: 0 1 130px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-2);
+              background: var(--surface-2); color-scheme: dark; }
+.trow input:focus { border-color: var(--primary); outline: none; }
 .hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 
 /* fliken: rubrik och ikon */
@@ -599,7 +605,7 @@ APP_JS = r''''use strict';
     cfg.tabs.forEach(function (t) { t.items.forEach(function (it) { if (it.name === '') delete it.name; }); });
     $save.disabled = true; $msg.textContent = 'Sparar …';
     fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tabs: cfg.tabs, locale: cfg.locale, ui: cfg.ui }) })
+      body: JSON.stringify({ tabs: cfg.tabs, locale: cfg.locale, ui: cfg.ui, screen: cfg.screen }) })
       .then(function (r) { return r.json(); })
       .then(function (res) {
         if (!res.ok) { $msg.textContent = res.error || 'Kunde inte spara.'; $save.disabled = false; return; }
@@ -1174,6 +1180,7 @@ APP_JS = r''''use strict';
         + (cfg.tabs.length === 1 ? ' Utan flikar visar panelen en välkomstskärm med adressen hit.' : ''))],
       [h('button', { type: 'button', class: 'btn text', onclick: function () { closeDlg(); } }, 'Avbryt'),
        h('button', { type: 'button', class: 'btn danger', onclick: function () {
+         if (cfg.tabs[sel].id === cfg.screen.idle_tab) cfg.screen.idle_tab = '';
          cfg.tabs.splice(sel, 1); sel = Math.max(0, sel - 1); setDirty(true); closeDlg(); render(); } }, 'Ta bort fliken')]);
   }
   var KIND_ORDER = { lights: ['light', 'switch', 'input_boolean', 'fan', 'scene', 'script', 'automation', 'input_button', 'button'],
@@ -1256,9 +1263,42 @@ APP_JS = r''''use strict';
       h('label', { class: 'field' }, h('span', null, 'Steg för plus och minus i dimvyn'), select([['5', '5 %'], ['10', '10 %'], ['20', '20 %'], ['25', '25 %']], cfg.ui.dim_step,
         function (v) { cfg.ui.dim_step = parseInt(v, 10); setDirty(true); })),
       h('label', { class: 'field' }, h('span', null, 'Dimvyn stängs efter'), select([['30', '30 sekunder'], ['60', '1 minut'], ['90', '90 sekunder'], ['180', '3 minuter'], ['0', 'Aldrig']],
-        cfg.ui.dim_timeout, function (v) { cfg.ui.dim_timeout = parseInt(v, 10); setDirty(true); }))),
-      h('p', { class: 'hint' }, 'Skärmens ljusstyrka och hur snart den släcks ställer du in på panelen själv (kugghjulet).')));
-    return [card, renderBackup()];
+        cfg.ui.dim_timeout, function (v) { cfg.ui.dim_timeout = parseInt(v, 10); setDirty(true); })))));
+    return [card, renderScreen(), renderBackup()];
+  }
+
+  // ---------------------------------------------------------------- skärmen när ingen rört den: dimma eller släck
+  function renderScreen() {
+    var sc = cfg.screen, max = S.config.limits.off_times;
+    var bd = h('div', { class: 'bd' },
+      seg([['dim', 'Dimma ner'], ['off', 'Släck alltid']], sc.idle, function (v) { if (v !== sc.idle) { sc.idle = v; setDirty(true); render(); } }));
+    if (sc.idle === 'dim') {
+      bd.appendChild(h('p', { class: 'hint' }, 'Skärmen dimmas när plattan har ström. På batteri släcks den alltid. '
+        + 'Första trycket höjer bara ljuset och går tillbaka till sidan du senast var på.'));
+      var rows = h('div', { class: 'sect', role: 'group', 'aria-label': 'Tider då skärmen släcks helt' }, h('div', { class: 'lab' }, 'Släck helt under de här tiderna'));
+      sc.off_times.forEach(function (t, i) {
+        function tin(k, label) {
+          return h('input', { type: 'time', value: t[k], 'aria-label': label, oninput: function () { t[k] = this.value; setDirty(true); } });
+        }
+        rows.appendChild(h('div', { class: 'trow' }, tin('from', 'Från'), h('span', { class: 'muted' }, 'till'), tin('to', 'Till'),
+          h('button', { type: 'button', class: 'iconbtn', title: 'Ta bort tiden', 'aria-label': 'Ta bort tiden',
+            onclick: function () { sc.off_times.splice(i, 1); setDirty(true); render(); } }, icon('Delete'))));
+      });
+      if (sc.off_times.length < max) {
+        rows.appendChild(h('button', { type: 'button', class: 'btn', onclick: function () {
+          sc.off_times.push({ from: '22:00', to: '06:00' }); setDirty(true); render(); } }, icon('Plus', 's18'), 'Lägg till tid'));
+      }
+      rows.appendChild(h('p', { class: 'hint' }, sc.off_times.length ? 'En tid får gå över midnatt. Övriga tider dimmas skärmen.' : 'Inga tider valda: skärmen dimmas dygnet runt.'));
+      bd.appendChild(rows);
+      var opts = [['', 'Sidan som redan visas']].concat(cfg.tabs.map(function (t) { return [t.id, t.title || '(namnlös)']; }));
+      var known = opts.some(function (o) { return o[0] === sc.idle_tab; });
+      bd.appendChild(h('div', { class: 'sect grid2' }, h('label', { class: 'field' }, h('span', null, 'Visa när skärmen är dimmad'),
+        select(opts, known ? sc.idle_tab : '', function (v) { sc.idle_tab = v; setDirty(true); }))));
+    }
+    bd.appendChild(h('p', { class: 'hint' }, sc.idle === 'dim'
+      ? 'De två ljusnivåerna (tänd och dimmad) och hur snart skärmen dimmas ställer du in på panelen själv (kugghjulet).'
+      : 'Skärmens ljusstyrka och hur snart den släcks ställer du in på panelen själv (kugghjulet).'));
+    return h('section', { class: 'card', id: 'screen-card' }, h('div', { class: 'hd' }, h('h2', null, 'Skärmen när ingen rört den')), bd);
   }
 
   // ---------------------------------------------------------------- säkerhetskopia: hela konfigurationen som fil
@@ -1302,6 +1342,12 @@ APP_JS = r''''use strict';
         cfg.tabs = doc.tabs.slice(0, S.config.limits.tabs);
         if (doc.locale && (doc.locale.decimal_separator === ',' || doc.locale.decimal_separator === '.')) cfg.locale.decimal_separator = doc.locale.decimal_separator;
         if (doc.ui) ['dim_step', 'dim_timeout'].forEach(function (k) { if (typeof doc.ui[k] === 'number') cfg.ui[k] = doc.ui[k]; });
+        if (doc.screen && typeof doc.screen === 'object') {
+          cfg.screen = { idle: doc.screen.idle === 'dim' ? 'dim' : 'off', idle_tab: String(doc.screen.idle_tab || ''),
+            off_times: (Array.isArray(doc.screen.off_times) ? doc.screen.off_times : []).filter(function (t) { return t && t.from && t.to; })
+              .slice(0, S.config.limits.off_times) };
+        }
+        if (!cfg.tabs.some(function (t) { return t.id === cfg.screen.idle_tab; })) cfg.screen.idle_tab = '';
         sel = 0; page = 'tab'; setDirty(true); closeDlg(); render(); window.scrollTo(0, 0);
         toast('Inläst. Tryck Spara för att använda den på panelen.');
       } }, 'Ersätt')]);

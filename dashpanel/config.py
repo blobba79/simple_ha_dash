@@ -14,6 +14,7 @@ MAX_LAMPS = 7           # 8 celler på lampfliken: sju lampor + "Alla lampor"
 MAX_LAMPS_NO_ALL = 8    # utan "Alla lampor" (show_all: false) går alla åtta cellerna till lampor
 MAX_SENSORS = 11        # två stora kort + 3x3 små
 MAX_GRAPH = 3           # kurvor i en graf
+MAX_OFF_TIMES = 4       # tider då skärmen släcks i stället för att dimmas
 GRAPH_HOURS = (6, 24, 168, 720)     # intervallen på grafen: 6 tim, 24 tim, 7 dagar, 30 dagar
 TAB_TYPES = ('lights', 'sensors', 'graph')
 TAB_ICONS = ('Lightbulb', 'LightbulbMultiple', 'Thermometer', 'ChartLine', 'WaterPercent', 'Home', 'Sofa', 'Flower',
@@ -33,6 +34,9 @@ DEFAULTS = {
     'locale': {'timezone': 'Europe/Stockholm', 'decimal_separator': ','},
     'ui': {'dim_step': 10, 'confirm_timeout': 2.0, 'heartbeat': 20.0, 'dim_timeout': 90, 'stale_after': 4.0,
            'edit_port': 8099},
+    # skärmen när ingen rört den: idle 'off' = släck alltid, 'dim' = dimma ner (men släck på batteri och under off_times).
+    # idle_tab: id för fliken som visas medan skärmen är dimmad ('' = sidan som redan visas)
+    'screen': {'idle': 'off', 'off_times': [], 'idle_tab': ''},
     'tabs': [
         {'id': 'belysning', 'title': 'Belysning', 'type': 'lights', 'icon': 'Lightbulb', 'all_label': 'Alla lampor',
          'show_all': True, 'items': []},
@@ -41,6 +45,7 @@ DEFAULTS = {
 }
 
 _HEX = re.compile(r'^#?[0-9a-fA-F]{6}$')
+_HHMM = re.compile(r'^([01]?[0-9]|2[0-3]):([0-5][0-9])$')
 
 
 def _merge(base, over):
@@ -62,6 +67,34 @@ def _slug(s, used):
         n += 1
     used.add(cand)
     return cand
+
+
+def minutes(hhmm):
+    """'22:30' -> minuter efter midnatt, None om det inte är ett klockslag."""
+    m = _HHMM.match(hhmm.strip()) if isinstance(hhmm, str) else None
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _normalize_screen(raw, tabs, warns):
+    raw = raw if isinstance(raw, dict) else {}
+    out = {'idle': 'dim' if raw.get('idle') == 'dim' else 'off', 'off_times': [], 'idle_tab': ''}
+    times = raw.get('off_times')
+    for t in times if isinstance(times, list) else ():
+        a, b = (minutes(t.get('from')), minutes(t.get('to'))) if isinstance(t, dict) else (None, None)
+        if a is None or b is None or a == b:
+            warns.append('en släcktid var ofullständig och togs bort')
+            continue
+        if len(out['off_times']) >= MAX_OFF_TIMES:
+            warns.append('högst %d släcktider, resten hoppades över' % MAX_OFF_TIMES)
+            break
+        out['off_times'].append({'from': '%02d:%02d' % divmod(a, 60), 'to': '%02d:%02d' % divmod(b, 60)})
+    want = raw.get('idle_tab')
+    if want and isinstance(want, str):
+        if any(t['id'] == want for t in tabs):
+            out['idle_tab'] = want
+        else:
+            warns.append('fliken som skulle visas när skärmen är dimmad finns inte längre')
+    return out
 
 
 def normalize(raw):
@@ -140,6 +173,7 @@ def normalize(raw):
             del tab['items'][MAX_LAMPS:]
         tabs.append(tab)
     cfg['tabs'] = tabs
+    cfg['screen'] = _normalize_screen(cfg.get('screen'), tabs, warns)
     try:
         cfg['ui']['dim_step'] = max(1, min(50, int(cfg['ui']['dim_step'])))
         cfg['ui']['confirm_timeout'] = max(0.5, min(10.0, float(cfg['ui']['confirm_timeout'])))

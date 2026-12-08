@@ -130,6 +130,7 @@ class App(object):
                            now_fn=self.now_fn, log=log, state_path=self.state_path,
                            hints={'edit_url': self.edit_url, 'wifi_pct': self.wifi.percent, 'power': self.power,
                                   'display': self.display, 'battery': self.battery.sample,
+                                  'on_battery': lambda: self.battery.on_battery,
                                   'games_dir': self.games_dir, 'gamedata_dir': self.gamedata_dir,
                                   'game_sync': self.game_sync,
                                   'updater': self.updater, 'ha': lambda: self.ha})
