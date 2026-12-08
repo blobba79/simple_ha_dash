@@ -605,7 +605,9 @@ APP_JS = r''''use strict';
     cfg.tabs.forEach(function (t) { t.items.forEach(function (it) { if (it.name === '') delete it.name; }); });
     $save.disabled = true; $msg.textContent = 'Sparar …';
     fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tabs: cfg.tabs, locale: cfg.locale, ui: cfg.ui, screen: cfg.screen }) })
+      body: JSON.stringify({ tabs: cfg.tabs, locale: cfg.locale, ui: cfg.ui,
+        // skärmens val kan också ändras på panelen: skicka dem bara om de ändrats här
+        screen: JSON.stringify(cfg.screen) === JSON.stringify(S.config.screen) ? undefined : cfg.screen }) })
       .then(function (r) { return r.json(); })
       .then(function (res) {
         if (!res.ok) { $msg.textContent = res.error || 'Kunde inte spara.'; $save.disabled = false; return; }
@@ -1296,7 +1298,7 @@ APP_JS = r''''use strict';
         select(opts, known ? sc.idle_tab : '', function (v) { sc.idle_tab = v; setDirty(true); }))));
     }
     bd.appendChild(h('p', { class: 'hint' }, sc.idle === 'dim'
-      ? 'De två ljusnivåerna (tänd och dimmad) och hur snart skärmen dimmas ställer du in på panelen själv (kugghjulet).'
+      ? 'De två ljusnivåerna (tänd och dimmad) och hur snart skärmen dimmas ställer du in på panelen själv (kugghjulet). Valen här finns också där, under Dimma och släck.'
       : 'Skärmens ljusstyrka och hur snart den släcks ställer du in på panelen själv (kugghjulet).'));
     return h('section', { class: 'card', id: 'screen-card' }, h('div', { class: 'hd' }, h('h2', null, 'Skärmen när ingen rört den')), bd);
   }

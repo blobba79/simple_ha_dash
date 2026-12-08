@@ -11,7 +11,7 @@ import time
 import traceback
 
 from . import __version__, colorui as CU, config as cfgmod, display as displaymod, gamelib, gamesdk, graph as G, model, \
-    theme as T, views as V
+    sleepui as SL, theme as T, views as V
 from .gfx import H, W, fit, hex_rgb
 
 NAV_MAX_END = 802.0         # flikraden får inte nå klockan (klocka, spelikon och kugghjul sitter till höger)
@@ -23,6 +23,7 @@ UPDATE_TIMEOUT = 300.0      # längre än så här väntar panelen inte på att 
 UPDATE_RESULT_SECONDS = 8.0 # så länge resultatet av en uppdatering visas innan inställningarna kommer tillbaka
 HIT_SLOP = 16               # så många pixlar får fingret glida från ytan och ändå räknas som tryck
 SLOW_DRAW = 0.0 if os.environ.get('DASH_PERF') else 0.12   # logga ritningar som tar längre (sekunder)
+SCREEN_SAVE_DELAY = 2.0     # sparar valen på sidan Dimma och släck när det varit lugnt så här länge
 STATE_SAVE_DELAY = 8.0        # sparar minnet först när det varit lugnt en stund (sparar SD-kortet)
 DRAW_MIN_INTERVAL = 0.03    # tätast ritning vid pågående händelseflöde (reglagedrag, många uppdateringar)
 SEND_MIN_INTERVAL = 0.25    # tätast skickade ljusstyrkor under drag (ca 4 per sekund)
@@ -65,7 +66,7 @@ class Panel(object):
         self.last_pct = {}
         self.last_rgb = {}
         self.drawn = {}
-        self.screen = 'tab'                     # tab | dim | settings | confirm | bye | game
+        self.screen = 'tab'                     # tab | dim | graph | settings | sleep | confirm | bye | game
         self.confirm_kind = None                # update | reboot | poweroff | quit (visas i confirm och bye)
         self.update_state = None                # dict(kind, title, sub, done) medan uppdateringen visas (screen bye)
         self.updater = self.hints.get('updater')    # updater.Updater eller None (provmiljö utan uppdaterare)
@@ -75,6 +76,8 @@ class Panel(object):
         self.idle = None                        # None (tänd) | 'dim' | 'off': i vila väcker nästa tryck bara skärmen
         self._idle_from = None                  # sidan som visades när vilan började (dit går man tillbaka vid väckning)
         self.slider_active = None               # 0 (ljusstyrka) | 1 (släcktid) medan ett reglage dras
+        self.sleep_slot = 0                     # vald släcktid på sidan Dimma och släck
+        self._screen_timer = None               # väntar på att spara valen därifrån
         self.slider_knob = None                 # ljusstyrkans kula under fingret: bright | dim | None (inte avgjort)
         self._swallow = False                   # väckningstrycket ska inte räknas som tryck på något
         self._off_timer = None
@@ -132,9 +135,10 @@ class Panel(object):
         self.stale_after = float(ui.get('stale_after', 4.0))
         self.sep = cfg['locale']['decimal_separator']
         self._clock = model.make_clock(cfg['locale']['timezone'])
-        scr = cfg['screen']
-        self.idle_mode, self.idle_tab = scr['idle'], scr['idle_tab']
-        self.off_times = [(cfgmod.minutes(t['from']), cfgmod.minutes(t['to'])) for t in scr['off_times']]
+        if self._screen_timer is not None:      # en ny konfiguration ersätter det som inte hunnit sparas
+            self._screen_timer.cancel()
+            self._screen_timer = None
+        self._use_screen(cfg['screen'])
         if self.tab_idx >= len(cfg['tabs']):
             self.tab_idx = 0
         if self.screen == 'graph' and self.graph_item is not None and \
@@ -155,6 +159,13 @@ class Panel(object):
             if self.idle is not None:
                 self._go_idle(self._idle_kind())        # nya tider eller en annan sida gäller direkt, skärmen väcks inte
 
+    def _use_screen(self, scr):
+        """Tar valen för skärmens vila i bruk (från konfigurationen eller sidan Dimma och släck)."""
+        self.cfg['screen'] = scr
+        self.idle_mode, self.idle_tab = scr['idle'], scr['idle_tab']
+        self.off_times = [(cfgmod.minutes(t['from']), cfgmod.minutes(t['to'])) for t in scr['off_times']]
+        self.sleep_slot = max(0, min(self.sleep_slot, len(self.off_times) - 1))
+
     def start(self):
         self._stopped = False
         if self.display is not None:
@@ -173,6 +184,9 @@ class Panel(object):
 
     def stop(self):
         self._stopped = True
+        if self._screen_timer is not None:
+            self._screen_timer.cancel()
+            self._save_screen()
         for name in ('_stale_timer', '_pending_timer', '_refresh_handle', '_clock_timer', '_dim_timer', '_drag_timer', '_color_timer',
                      '_state_timer', '_wifi_timer', '_batt_timer', '_bye_timer', '_off_timer', '_update_timer', '_prescan_timer', '_fired_timer'):
             h = getattr(self, name)
@@ -578,6 +592,8 @@ class Panel(object):
             self._draw_dim()
         elif self.screen == 'settings':
             self._draw_settings()
+        elif self.screen == 'sleep':
+            self._draw_sleep()
         elif self.screen == 'confirm':
             self._draw_confirm()
         elif self.screen == 'bye':
@@ -780,7 +796,7 @@ class Panel(object):
             return
         if self._off_timer is None:
             self._arm_off_timer()
-        if self.screen in ('dim', 'settings', 'confirm', 'game', 'graph'):
+        if self.screen in ('dim', 'settings', 'sleep', 'confirm', 'game', 'graph'):
             self._arm_dim_timer()
         if self.screen == 'game':
             self._game_touch(kind, x, y)
@@ -809,6 +825,8 @@ class Panel(object):
             return self._hit_ranges(x, y)
         if self.screen == 'settings':
             return self._hit_settings(x, y)
+        if self.screen == 'sleep':
+            return self._hit_sleep(x, y)
         if self.screen == 'confirm':
             return self._hit_confirm(x, y)
         return self._hit_tab(x, y)
@@ -899,9 +917,19 @@ class Panel(object):
             if _inside(V.SBTN[name], x, y):
                 return ('sbtn', name, V.SBTN[name])
         if self._sliders_on():
+            if _inside(SL.OPEN_BTN, x, y, 4):
+                return ('sleep', None, SL.OPEN_BTN)
             for row in (0, 1):
                 if _inside(V.SLIDER_HIT[row], x, y):
                     return ('sset', row, V.SLIDER_HIT[row])
+        return None
+
+    def _hit_sleep(self, x, y):
+        if self._back_rect and _inside(self._back_rect, x, y, 8):
+            return ('back', None, self._back_rect)
+        for name, r in SL.targets(self.cfg['screen'], self.cfg['tabs']):
+            if _inside(r, x, y):
+                return ('sl', name, r)
         return None
 
     def _hit_confirm(self, x, y):
@@ -923,7 +951,9 @@ class Panel(object):
             return ('gear', 0)
         if t[0] == 'game':
             return ('game', 0)
-        if t[0] in ('sbtn', 'cbtn'):
+        if t[0] == 'sleep':
+            return ('sleep', 0)
+        if t[0] in ('sbtn', 'cbtn', 'sl'):
             return (t[0], t[1])
         return None
 
@@ -1027,7 +1057,7 @@ class Panel(object):
             self._open_graph(self.cfg['tabs'][self.tab_idx]['items'][t[1]])
             return
         if kind == 'gear':
-            if self.screen in ('settings', 'confirm'):
+            if self.screen in ('settings', 'sleep', 'confirm'):
                 self._close_settings()
             else:
                 self._open_settings()
@@ -1041,6 +1071,12 @@ class Panel(object):
         if kind == 'sbtn':
             self._open_confirm(t[1])
             return
+        if kind == 'sleep':
+            self._open_sleep()
+            return
+        if kind == 'sl':
+            self._sleep_change(t[1])
+            return
         if kind == 'cbtn':
             if t[1] == 'cancel':
                 self._back_to_settings()
@@ -1053,7 +1089,7 @@ class Panel(object):
             if self.screen == 'graph':
                 self._close_graph()
                 return
-            if self.screen == 'confirm':
+            if self.screen in ('confirm', 'sleep'):
                 self._back_to_settings()
             elif self.screen == 'settings':
                 self._close_settings()
@@ -1106,6 +1142,9 @@ class Panel(object):
     def _draw_settings(self):
         img = self.s.img
         self._header('Inställningar', 'Tillbaka')
+        if self._sliders_on():
+            pr = self.pressed == ('sleep', 0)
+            self._put('sleepbtn', pr, SL.OPEN_BTN, lambda pr=pr: SL.draw_open_button(img, pr))
         url, ip, port = self._net_info()
         self._put('scard', (url, ip, port), V.SET_LEFT, lambda: V.draw_settings_left(img, url, ip, port))
         version = self._version_text()
@@ -1128,6 +1167,44 @@ class Panel(object):
                           lambda row=row, idx=idx, act=act, dim=dim, label=label:
                           V.draw_slider_row(img, row, idx, act, dim, label))
         self._draw_footer(self.now())
+
+    # sidan Dimma och släck: samma val som på redigeringssidan, sparas i samma konfiguration
+    def _draw_sleep(self):
+        self._header(SL.TITLE, 'Tillbaka')
+        pr = self.pressed[1] if (self.pressed and self.pressed[0] == 'sl') else None
+        SL.draw(self.s.img, self._put, self.cfg['screen'], self.cfg['tabs'], self.sleep_slot, self.display.off_after, pr)
+        self._draw_footer(self.now())
+
+    def _open_sleep(self):
+        self.screen = 'sleep'
+        self.sleep_slot = 0
+        self.touch = None
+        self.pressed = None
+        self.render_all()
+        self._arm_dim_timer()
+
+    def _sleep_change(self, name):
+        """Ett tryck på sidan: gäller direkt, sparas när det varit lugnt en stund (sparar SD-kortet)."""
+        old = self.cfg['screen']
+        new, slot = SL.change(old, name, self.sleep_slot)
+        self.sleep_slot = slot
+        if new == old:
+            self.request_refresh(urgent=True)
+            return
+        self._use_screen(new)
+        if self._screen_timer is not None:
+            self._screen_timer.cancel()
+        self._screen_timer = self.loop.call_later(SCREEN_SAVE_DELAY, self._save_screen)
+        if name[0] in ('mode', 'add', 'del'):
+            self.render_all()                   # kort och knappar kommer till eller försvinner
+        else:
+            self.request_refresh(urgent=True)
+
+    def _save_screen(self):
+        self._screen_timer = None
+        fn = self.hints.get('save_config')
+        if fn is not None:
+            fn()
 
     def _draw_confirm(self):
         img = self.s.img
@@ -1168,7 +1245,7 @@ class Panel(object):
         if self._dim_timer is not None:
             self._dim_timer.cancel()
             self._dim_timer = None
-        if self.screen not in ('settings', 'confirm'):
+        if self.screen not in ('settings', 'sleep', 'confirm'):
             return
         self._drop_slider()
         self.screen = 'tab'
@@ -1976,7 +2053,7 @@ class Panel(object):
         if self._dim_timer is not None:
             self._dim_timer.cancel()
             self._dim_timer = None
-        if self.screen in ('dim', 'settings', 'confirm', 'graph') and self.dim_timeout > 0:
+        if self.screen in ('dim', 'settings', 'sleep', 'confirm', 'graph') and self.dim_timeout > 0:
             self._dim_timer = self.loop.call_later(self.dim_timeout, self._idle_back)
         elif self.screen == 'game':
             self._dim_timer = self.loop.call_later(GAME_IDLE_SECONDS, self._idle_back)
@@ -1987,7 +2064,7 @@ class Panel(object):
             self._close_graph()
         elif self.screen == 'dim':
             self._close_dim()
-        elif self.screen in ('settings', 'confirm'):
+        elif self.screen in ('settings', 'sleep', 'confirm'):
             self._close_settings()
         elif self.screen == 'game':
             self._close_game()

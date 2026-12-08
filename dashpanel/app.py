@@ -130,7 +130,7 @@ class App(object):
                            now_fn=self.now_fn, log=log, state_path=self.state_path,
                            hints={'edit_url': self.edit_url, 'wifi_pct': self.wifi.percent, 'power': self.power,
                                   'display': self.display, 'battery': self.battery.sample,
-                                  'on_battery': lambda: self.battery.on_battery,
+                                  'on_battery': lambda: self.battery.on_battery, 'save_config': self.save_config,
                                   'games_dir': self.games_dir, 'gamedata_dir': self.gamedata_dir,
                                   'game_sync': self.game_sync,
                                   'updater': self.updater, 'ha': lambda: self.ha})
@@ -238,6 +238,16 @@ class App(object):
         self._cfg_sig = self._sig()
         self.apply_config(cfg)
         log('konfigurationen inläst')
+
+    def save_config(self):
+        """Sparar konfigurationen efter en ändring på panelen själv (sidan Dimma och släck). True om det gick."""
+        try:
+            cfgmod.save(self.cfg, self.config_path)
+        except OSError as e:
+            log('kunde inte spara konfigurationen:', e)
+            return False
+        self.note_saved()
+        return True
 
     def note_saved(self):
         """Redigeringssidan har själv sparat filen: räkna inte det som en extern ändring."""

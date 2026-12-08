@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from dashpanel import battery, config, display, views as V      # noqa: E402
+from dashpanel import battery, config, display, sleepui as SL, views as V      # noqa: E402
 from dashpanel.surface import NullSink, Surface                 # noqa: E402
 from dashpanel.ui import Panel                                  # noqa: E402
 
@@ -95,6 +95,7 @@ class ScreenTest(unittest.TestCase):
                 f.write(v)
         self.settings = os.path.join(self.tmp.name, 'settings.json')
         self.calls = []
+        self.saved = []
         self.status = 'Charging'
         self.start = datetime.datetime(2026, 12, 8, 12, 0)
 
@@ -114,7 +115,8 @@ class ScreenTest(unittest.TestCase):
         self.p = Panel(self.loop, Surface(NullSink()), self.cfg(**screen), call,
                        now_fn=lambda: self.start + datetime.timedelta(seconds=self.loop.t - t0),
                        hints={'display': self.disp, 'battery': self.meter.sample,
-                              'on_battery': lambda: self.meter.on_battery})
+                              'on_battery': lambda: self.meter.on_battery,
+                              'save_config': lambda: self.saved.append(json.loads(json.dumps(self.p.cfg['screen'])))})
         self.p.on_ha_status('connected', None)
         self.p.on_ha_full({'light.a': {'state': 'off', 'attributes': {}},
                            'sensor.a': {'state': '21.5', 'attributes': {'unit_of_measurement': '°C'}}})
@@ -296,6 +298,84 @@ class ScreenTest(unittest.TestCase):
         up()
         self.loop.run(61)
         self.assertEqual(self.p.idle, 'dim')
+
+    # ------------------------------------------------------------ sidan Dimma och släck på panelen
+    def press(self, *name):
+        """Trycker mitt på knappen name på sidan Dimma och släck."""
+        rects = dict(SL.targets(self.p.cfg['screen'], self.p.cfg['tabs']))
+        x0, y0, x1, y1 = rects[name]
+        self.tap((x0 + x1) // 2, (y0 + y1) // 2)
+
+    def open_sleep(self):
+        self.p._open_settings()
+        self.tap((SL.OPEN_BTN[0] + SL.OPEN_BTN[2]) // 2, 46)
+        self.assertEqual(self.p.screen, 'sleep')
+
+    def test_sleep_page(self):
+        self.make()
+        self.open_sleep()
+        self.press('mode', 'dim')
+        self.press('page', 'graf')
+        self.press('add')
+        for _ in range(2):
+            self.press('step', 'from', 'h', 1)
+        self.press('step', 'from', 'm', -1)
+        self.press('step', 'to', 'm', 1)
+        want = {'idle': 'dim', 'idle_tab': 'graf', 'off_times': [{'from': '00:55', 'to': '06:05'}]}
+        self.assertEqual((self.p.cfg['screen'], self.saved), (want, []))
+        self.loop.run(3)                        # sparas en gång, när det varit lugnt
+        self.assertEqual(self.saved, [want])
+        self.assertEqual(config.normalize({'tabs': TABS, 'screen': want}), (self.cfg(**want), []))
+        self.loop.run(60)                       # valen gäller utan omstart, och vilan lämnar sidan
+        self.assertEqual((self.p.idle, self.p.tab_idx), ('dim', 2))
+        self.tap(500, 300)
+        self.assertEqual((self.p.screen, self.p.tab_idx), ('tab', 0))
+
+    def test_sleep_page_slots(self):
+        self.make(idle='dim', off_times=NIGHT)
+        self.open_sleep()
+        for _ in range(3):
+            self.press('add')
+        self.assertNotIn(('add',), dict(SL.targets(self.p.cfg['screen'], self.p.cfg['tabs'])))
+        self.press('slot', 1)
+        self.press('step', 'from', 'h', -1)
+        self.assertEqual([t['from'] for t in self.p.cfg['screen']['off_times']], ['22:00', '21:00', '22:00', '22:00'])
+        self.press('del')
+        self.assertEqual([t['from'] for t in self.p.cfg['screen']['off_times']], ['22:00'] * 3)
+        for _ in range(3):
+            self.press('del')
+        self.assertEqual(self.p.cfg['screen']['off_times'], [])
+        self.press('mode', 'off')
+        self.assertEqual([n for n, _ in SL.targets(self.p.cfg['screen'], self.p.cfg['tabs'])], [('mode', 'dim'), ('mode', 'off')])
+        self.p.stop()                           # avslut innan det hunnit sparas
+        self.assertEqual(self.saved, [{'idle': 'off', 'idle_tab': '', 'off_times': []}])
+
+    def test_sleep_page_back_and_replaced_config(self):
+        self.make(idle='dim')
+        self.open_sleep()
+        self.press('add')
+        self.p.set_config(self.cfg(idle='dim', idle_tab='temp'))    # sparat på redigeringssidan: det gäller
+        self.loop.run(5)
+        self.assertEqual((self.saved, self.p.cfg['screen']['off_times'], self.p.screen), ([], [], 'sleep'))
+        self.tap(60, 46)
+        self.assertEqual(self.p.screen, 'settings')
+        self.tap(60, 46)
+        self.assertEqual(self.p.screen, 'tab')
+
+    def test_step_time(self):
+        for args, want in ((('23:30', 'h', 1, ''), '00:30'), (('00:30', 'h', -1, ''), '23:30'), (('07:55', 'm', 1, ''), '07:00'),
+                           (('07:00', 'm', -1, ''), '07:55'), (('07:03', 'm', 1, ''), '07:05'), (('07:03', 'm', -1, ''), '07:00'),
+                           (('05:00', 'h', 1, '06:00'), '07:00')):
+            self.assertEqual(SL.step_time(*args), want, args)
+
+    def test_sleep_targets_do_not_overlap(self):
+        tabs = self.cfg(tabs=TABS + [dict(TABS[1], id='x', title='En flik med långt namn')])['tabs']
+        for n in range(config.MAX_OFF_TIMES + 1):
+            rs = SL.targets({'idle': 'dim', 'idle_tab': '', 'off_times': NIGHT * n}, tabs)
+            for i, (a, r) in enumerate(rs):
+                self.assertTrue(16 <= r[0] < r[2] <= 1008 and 86 <= r[1] < r[3] <= 556, a)
+                for b, q in rs[i + 1:]:
+                    self.assertFalse(r[0] < q[2] and q[0] < r[2] and r[1] < q[3] and q[1] < r[3], (a, b))
 
     # ------------------------------------------------------------ konfigurationen
     def test_config(self):

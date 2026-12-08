@@ -41,7 +41,7 @@ och sedan `rm -rf /opt/dash-panel`. Panelens interna namn är `dash-panel` (kata
 
 Programkoden ligger i `dashpanel/` (`ui.py` gränssnitt och pek, `views.py` ritning, `sysinfo.py` Wi-Fi-styrka och
 omstart/avstängning/avslut, `battery.py` batteriets laddnivå, `display.py` bakgrundsbelysning och skärminställningar,
-`qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
+`sleepui.py` sidan Dimma och släck, `qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
 `gamelib.py` som hittar, kontrollerar och laddar spelfilerna, `gamepick.py` spelväljaren, `gamesync.py` knappen Uppdatera
 spel och `gamecheck.py` provet en spelförfattare kör på sin fil). Spelen själva ligger i `games/` (utanför `dashpanel/`).
 `dashpanel/qrcodegen.py` är Project Nayukis QR-biblioteket (MIT-licens, medföljer oförändrat med licenstexten i filens
@@ -137,8 +137,10 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
   eller knapp). Skärmen släcks inte medan man drar i ett reglage eller medan enheten stängs ned. När panelen stannar,
   hur det än sker, tänds skärmen igen så att konsolen syns (panelen gör det själv, tjänsten har en `ExecStopPost`
   som reserv). Finns ingen styrbar bakgrundsbelysning visas ett besked i stället för reglagen och skärmen släcks aldrig.
-- **Dimma i stället för att släcka** väljs på redigeringssidan under **Allmänt**, *Skärmen när ingen rört den* (`screen` i
-  konfigurationen). Standard är **Släck alltid** (`idle: "off"`), som beskrivs ovan. Med **Dimma ner** (`idle: "dim"`):
+- **Dimma i stället för att släcka** väljs på panelen (kugghjulet, knappen **Dimma och släck**) eller på redigeringssidan under
+  **Allmänt**, *Skärmen när ingen rört den*. Det är samma val (`screen` i konfigurationen). På panelen gäller de direkt och
+  sparas efter ett par sekunder; klockslagen ändras med minus och plus, minuterna i femsteg.
+  Standard är **Släck alltid** (`idle: "off"`), som beskrivs ovan. Med **Dimma ner** (`idle: "dim"`):
   - Ljusstyrkans reglage på inställningssidan får två kulor: *Dimmad* (standard 20 %) och *Tänd*. Den dimmade nivån syns på
     skärmen medan man drar i den. Kulorna går inte förbi varandra.
   - Efter den inställda tiden dimmas skärmen om plattan har ström. På batteri (batteriets `status` är `Discharging`) och under
@@ -295,7 +297,7 @@ eller `/var/lib` och visar inget batteri om inget av detta anges.
 ## Prov
 
     python3 -m dashpanel.gamecheck games/blockpussel.py    # provar en enskild spelfil (se games/SKAPA-SPEL.md)
-    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka och reglaget med två kulor
+    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka, reglaget med två kulor och sidan Dimma och släck
     python3 update/tests/test_dash_update.py               # uppdateraren mot ett lokalt git-repo och en låtsas-systemctl
 
 På dash (när ingen sitter vid skärmen): `tools/fbshot.py` sparar en skärmbild av det som visas och
