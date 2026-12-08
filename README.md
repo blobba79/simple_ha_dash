@@ -41,7 +41,7 @@ och sedan `rm -rf /opt/dash-panel`. Panelens interna namn är `dash-panel` (kata
 
 Programkoden ligger i `dashpanel/` (`ui.py` gränssnitt och pek, `views.py` ritning, `sysinfo.py` Wi-Fi-styrka och
 omstart/avstängning/avslut, `battery.py` batteriets laddnivå, `display.py` bakgrundsbelysning och skärminställningar,
-`sleepui.py` valen för dimning och sidan Släcktider, `qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
+`sleepui.py` valen för dimning och reglaget för släcktiden, `qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
 `gamelib.py` som hittar, kontrollerar och laddar spelfilerna, `gamepick.py` spelväljaren, `gamesync.py` knappen Uppdatera
 spel och `gamecheck.py` provet en spelförfattare kör på sin fil). Spelen själva ligger i `games/` (utanför `dashpanel/`).
 `dashpanel/qrcodegen.py` är Project Nayukis QR-biblioteket (MIT-licens, medföljer oförändrat med licenstexten i filens
@@ -122,9 +122,9 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
 - **Spelikonen** (en spelkontroll) och **kugghjulet** sitter längst till höger i överraden, till höger om klockan, på alla
   sidor utom i själva spelet. Spelikonen öppnar spelväljaren, kugghjulet inställningssidan.
 - **Inställningssidan** (kugghjulet): QR-kod till redigeringssidan
-  (`http://<dashs adress>:8099`, mobilen måste vara på samma Wi-Fi), adressen, IP och port i klartext, hur man startar
-  panelen igen efter Avsluta (`ssh root@<IP>` och `systemctl start dash-panel`), knapparna **Uppdatera** (med
-  versionsnumret, se nedan), **Starta om**, **Stäng av** och **Avsluta** samt två reglage med varsin knapp till höger (**Dimma ner** och **Visa när dimmad**). Starta om, Stäng av och Avsluta ber om bekräftelse först; Uppdatera kollar först och frågar om det finns något nytt. Starta om och Stäng av kör `systemctl reboot` /
+  (`http://<dashs adress>:8099`, mobilen måste vara på samma Wi-Fi), adressen, IP och port i klartext, knapparna **Uppdatera** (med
+  versionsnumret, se nedan), **Avsluta**, **Starta om** och **Stäng av** samt tre reglage med varsitt val till höger. Frågan före Avsluta visar hur man startar panelen igen
+  (`ssh root@<IP>` och `systemctl start dash-panel`). Avsluta, Starta om och Stäng av ber om bekräftelse först; Uppdatera kollar först och frågar om det finns något nytt. Starta om och Stäng av kör `systemctl reboot` /
   `systemctl poweroff` (ren nedstängning); efter avstängning måste strömsladden dras ur och sättas i. **Avsluta**
   stoppar bara panelens tjänst (`systemctl stop --no-block dash-panel.service`): skärmen går tillbaka till
   textkonsolen, enheten och ssh fortsätter, redigeringssidan försvinner med panelen och tjänsten startas inte om
@@ -139,13 +139,15 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
   som reserv). Finns ingen styrbar bakgrundsbelysning visas ett besked i stället för reglagen och skärmen släcks aldrig.
 - **Dimma i stället för att släcka** väljs på panelen (kugghjulet) eller på redigeringssidan under **Allmänt**, *Skärmen när
   ingen rört den*. Det är samma val (`screen` i konfigurationen). På panelen gäller de direkt och sparas efter ett par sekunder:
-  **Dimma ner** slår av och på, **Visa när dimmad** byter till nästa flik för varje tryck, och **Släcktider** i överraden (syns när
-  dimningen är på) öppnar klockslagen, som ändras med minus och plus, minuterna i femsteg.
+  **Dimma ner** slår av och på, **Visa när dimmad** byter till nästa flik för varje tryck, och reglaget **Släck helt** går över
+  dygnet (från klockan 12 till klockan 12, i halvtimmar) med en kula för start och en för slut och på/av till höger (`off_on`;
+  tiden är kvar när den är av). Reglaget ändrar den första släcktiden. Fler tider, och minuter däremellan, läggs in på
+  redigeringssidan och syns i spåret.
   Standard är **Släck alltid** (`idle: "off"`), som beskrivs ovan. Med **Dimma ner** (`idle: "dim"`):
   - Ljusstyrkans reglage på inställningssidan får två kulor: *Dimmad* (standard 20 %) och *Tänd*. Den dimmade nivån syns på
     skärmen medan man drar i den. Kulorna går inte förbi varandra.
   - Efter den inställda tiden dimmas skärmen om plattan har ström. På batteri (batteriets `status` är `Discharging`) och under
-    **släcktiderna** (`off_times`, högst fyra, får gå över midnatt) släcks den helt.
+    **släcktiderna** (`off_times`, högst fyra, får gå över midnatt, om `off_on` är på) släcks den helt.
   - Reglerna gäller även medan skärmen vilar: den släcks när en släcktid börjar eller sladden dras ur, och tänds dimmad när
     tiden är slut eller sladden sätts i (bytet mellan ström och batteri märks inom ca 20 s).
   - **Visa när skärmen är dimmad** (`idle_tab`, flikens id) byter till en vald flik, till exempel temperaturer eller en graf.
@@ -301,7 +303,7 @@ eller `/var/lib` och visar inget batteri om inget av detta anges.
 ## Prov
 
     python3 -m dashpanel.gamecheck games/blockpussel.py    # provar en enskild spelfil (se games/SKAPA-SPEL.md)
-    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka, reglaget med två kulor, knapparna och sidan Släcktider
+    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka, reglagen med två kulor, knapparna och släcktiden
     python3 tests/test_update.py                           # knappen Uppdatera: kolla först, fråga sedan
     python3 update/tests/test_dash_update.py               # uppdateraren mot ett lokalt git-repo och en låtsas-systemctl
 

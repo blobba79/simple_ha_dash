@@ -35,8 +35,9 @@ DEFAULTS = {
     'ui': {'dim_step': 10, 'confirm_timeout': 2.0, 'heartbeat': 20.0, 'dim_timeout': 90, 'stale_after': 4.0,
            'edit_port': 8099},
     # skärmen när ingen rört den: idle 'off' = släck alltid, 'dim' = dimma ner (men släck på batteri och under off_times).
+    # off_on: gäller off_times (av = tiderna är kvar men används inte).
     # idle_tab: id för fliken som visas medan skärmen är dimmad ('' = sidan som redan visas)
-    'screen': {'idle': 'off', 'off_times': [], 'idle_tab': ''},
+    'screen': {'idle': 'off', 'off_on': True, 'off_times': [], 'idle_tab': ''},
     'tabs': [
         {'id': 'belysning', 'title': 'Belysning', 'type': 'lights', 'icon': 'Lightbulb', 'all_label': 'Alla lampor',
          'show_all': True, 'items': []},
@@ -77,7 +78,7 @@ def minutes(hhmm):
 
 def _normalize_screen(raw, tabs, warns):
     raw = raw if isinstance(raw, dict) else {}
-    out = {'idle': 'dim' if raw.get('idle') == 'dim' else 'off', 'off_times': [], 'idle_tab': ''}
+    out = {'idle': 'dim' if raw.get('idle') == 'dim' else 'off', 'off_on': raw.get('off_on') is not False, 'off_times': [], 'idle_tab': ''}
     times = raw.get('off_times')
     for t in times if isinstance(times, list) else ():
         a, b = (minutes(t.get('from')), minutes(t.get('to'))) if isinstance(t, dict) else (None, None)

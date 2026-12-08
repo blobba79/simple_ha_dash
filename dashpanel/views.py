@@ -537,26 +537,24 @@ def draw_welcome(img, url, ip=None):
 
 
 # ---------------------------------------------------------------- inställningssidan (kugghjulet)
-# Överst: kortet med QR-kod, adress och hur man startar panelen igen (vänster) och knapparna Uppdatera, Starta om,
-# Stäng av och Avsluta (höger). Underst: två reglage, ljusstyrka (med två kulor när skärmen ska dimmas: dimmad och tänd)
-# och tid tills skärmen dimmas eller släcks, med varsin knapp till höger: Dimma ner och fliken i dimmat läge (sleepui.py).
-SET_LEFT = (16, 86, 636, 378)
-# fyra knappar i högerkolumnen (64 px höga, 12 px mellan): Uppdatera (med versionsnumret) överst, sedan Starta om,
-# Stäng av och Avsluta. Spelet har fått en egen ikon i överraden (GAME_RECT).
-SBTN_ORDER = ('update', 'reboot', 'poweroff', 'quit')
-SBTN = {'update': (652, 86, 1008, 150), 'reboot': (652, 162, 1008, 226), 'poweroff': (652, 238, 1008, 302),
-        'quit': (652, 314, 1008, 378)}
+# Överst: kortet med QR-kod och adress (vänster) och knapparna Uppdatera, Avsluta, Starta om och Stäng av, två och två (höger).
+# Underst tre reglage med varsitt val till höger: ljusstyrka (med två kulor när skärmen ska dimmas: dimmad och tänd), tid tills
+# skärmen dimmas eller släcks, och tiden då den släcks helt (valen och det tredje reglaget ligger i sleepui.py).
+SET_LEFT = (16, 86, 560, 292)
+SBTN_ORDER = ('update', 'quit', 'reboot', 'poweroff')
+SBTN = {'update': (572, 86, 784, 183), 'quit': (796, 86, 1008, 183),
+        'reboot': (572, 195, 784, 292), 'poweroff': (796, 195, 1008, 292)}
 CONF_CARD = (16, 86, 1008, 556)
 CBTN = {'cancel': (240, 448, 500, 528), 'ok': (524, 448, 784, 528)}
-QR_XY = (32, 104)
-QR_TARGET = 222
-TXT_X = 270                         # textkolumnen till höger om QR-koden
+QR_TARGET = 222                     # på välkomstsidan
+SET_QR = (26, 96, 185)              # på inställningssidan: x, y och största bredd (en lång adress ger en större kod)
+TXT_X = 224                         # textkolumnen till höger om QR-koden
 START_CMD = 'systemctl start dash-panel'
 
-SET_SLIDERS = (16, 388, 1008, 556)
-SLIDER_ROWS = (388, 472)            # radernas överkant: 0 = ljusstyrka, 1 = tid tills skärmen släcks (84 px per rad)
-SLIDER_ROW_RECT = ((36, 392, 736, 472), (36, 473, 736, 554))      # det som ritas om när ett reglage flyttas
-SLIDER_HIT = ((24, SLIDER_ROWS[0] + 38, 740, SLIDER_ROWS[0] + 84), (24, SLIDER_ROWS[1] + 38, 740, SLIDER_ROWS[1] + 82))
+SET_SLIDERS = (16, 304, 1008, 556)
+SLIDER_ROWS = (302, 384)            # radernas överkant: 0 = ljusstyrka, 1 = tid tills skärmen släcks (82 px per rad)
+SLIDER_ROW_RECT = ((36, 308, 736, 385), (36, 388, 736, 467))      # det som ritas om när ett reglage flyttas
+SLIDER_HIT = ((24, SLIDER_ROWS[0] + 38, 740, SLIDER_ROWS[0] + 84), (24, SLIDER_ROWS[1] + 38, 740, SLIDER_ROWS[1] + 84))
 SLIDER_N = ((BRIGHT_MAX - BRIGHT_MIN) // BRIGHT_STEP + 1, (OFF_MAX - OFF_MIN) // OFF_STEP + 1)     # 10 och 24 lägen
 SL_TRACK = (52, 720)                # spårets ändar
 SL_CX0, SL_CX1 = 70, 702            # kulans mittpunkt längst till vänster och höger
@@ -566,19 +564,19 @@ SLIDER_TEXT = ({'label': 'Ljusstyrka', 'icon': 'Brightness6'},
 SLIDER_LABEL_DIM = 'Skärmen dimmas eller släcks efter'      # rad 1 när skärmen får dimmas
 
 POWER_TEXT = {
-    'update': {'icon': 'CloudDownload', 'label': 'Uppdatera', 'hint': 'Hämtar senaste versionen från GitHub',
+    'update': {'icon': 'CloudDownload', 'label': 'Uppdatera',
                'ask': 'Ny version finns. Vill du uppdatera?', 'ask_sub': ''},      # frågan får texten från updater.py
-    'reboot': {'icon': 'Restart', 'label': 'Starta om', 'hint': 'Tar ungefär 40 sekunder',
+    'reboot': {'icon': 'Restart', 'label': 'Starta om',
                'ask': 'Starta om enheten?',
                'ask_sub': 'Panelen är borta i ungefär 40 sekunder medan enheten startar om.',
                'busy': 'Startar om …', 'busy_sub': 'Panelen är tillbaka om ungefär 40 sekunder.',
                'fail': 'Det gick inte att starta om'},
-    'poweroff': {'icon': 'Power', 'label': 'Stäng av', 'hint': 'Starta igen via strömsladden',
+    'poweroff': {'icon': 'Power', 'label': 'Stäng av',
                  'ask': 'Stänga av enheten?',
                  'ask_sub': 'Enheten startar inte igen av sig själv. Dra ur och sätt i strömsladden när du vill starta den.',
                  'busy': 'Stänger av …', 'busy_sub': 'Dra ur och sätt i strömsladden när du vill starta den igen.',
                  'fail': 'Det gick inte att stänga av'},
-    'quit': {'icon': 'ExitToApp', 'label': 'Avsluta', 'hint': 'Stänger panelen, enheten går kvar',
+    'quit': {'icon': 'ExitToApp', 'label': 'Avsluta',
              'ask': 'Avsluta panelen?',
              'ask_sub': 'Skärmen går tillbaka till textkonsolen och enheten fortsätter köra. '
                         'Efter en omstart startar panelen av sig själv igen.',
@@ -595,9 +593,9 @@ def _power_icon_color(kind):
     return {'update': T.GREEN, 'reboot': T.BLUE_L, 'poweroff': T.RED, 'quit': T.WARN}[kind]
 
 
-def draw_qr(img, x, y, url):
+def draw_qr(img, x, y, url, target=QR_TARGET):
     """QR-kod som svarta moduler på en vit, avrundad ruta (tyst zon ingår). Ger rutans bredd."""
-    size, mask = qr_mask(url, QR_TARGET)
+    size, mask = qr_mask(url, target)
     rbox(img, x, y, x + size, y + size, 14, (255, 255, 255))
     img.paste((0, 0, 0), (x, y), mask)
     return size
@@ -608,52 +606,44 @@ def start_lines(ip):
     return 'ssh root@%s' % (ip or '<IP-adress>'), START_CMD
 
 
-def _draw_start_block(img, x, y, ip, width):
-    """Avdelare och "Starta panelen igen"-raderna med början vid x, y (avdelarens höjd)."""
-    clear(img, x, y, x + width, y + 1, color=T.CARD_BORDER)
-    text(img, x, y + 26, 'Starta panelen igen efter Avsluta (via ssh):', 400, 15, T.MUTED)
-    for i, line in enumerate(start_lines(ip)):
-        text(img, x, y + 54 + 28 * i, fit(line, 500, 18, width), 500, 18, T.TEXT)
-
-
 def draw_settings_left(img, url, ip, port):
-    """Kortet till vänster: hur man når redigeringssidan (QR-kod, adress och IP i klartext) och hur man startar
-    panelen igen efter Avsluta."""
+    """Kortet till vänster: hur man når redigeringssidan (QR-kod, adress och IP i klartext). Hur man startar panelen igen efter
+    Avsluta står i frågan som kommer då."""
     x0, y0, x1, y1 = SET_LEFT
     clear(img, x0, y0, x1, y1)
     bbox(img, x0, y0, x1, y1, 20, T.CARD, T.CARD_BORDER, 1)
     if not url:
-        text(img, 44, 128, 'Ställ in panelen från mobilen', 500, 22, T.TEXT)
-        text(img, 44, 190, 'Hittar ingen nätverksadress.', 500, 24, T.MUTED)
-        text(img, 44, 224, 'Kontrollera att dash är ansluten till nätet.', 400, 18, T.FOOT)
-        _draw_start_block(img, 44, 262, None, 560)
+        text(img, 44, 140, 'Ställ in panelen från mobilen', 500, 22, T.TEXT)
+        text(img, 44, 198, 'Hittar ingen nätverksadress.', 500, 24, T.MUTED)
+        text(img, 44, 232, 'Kontrollera att dash är ansluten till nätet.', 400, 18, T.FOOT)
         return
-    size = draw_qr(img, QR_XY[0], QR_XY[1], url)
-    cx = QR_XY[0] + size // 2
-    _centered(img, cx, QR_XY[1] + size + 22, 'Skanna med mobilens kamera.', 400, 14, T.MUTED)
-    _centered(img, cx, QR_XY[1] + size + 40, 'Mobilen måste vara på samma Wi-Fi.', 400, 14, T.MUTED)
+    pad = (SET_QR[2] - qr_mask(url, SET_QR[2])[0]) // 2
+    draw_qr(img, SET_QR[0] + pad, SET_QR[1] + pad, url, SET_QR[2])
     x = TXT_X
-    text(img, x, 124, 'Ställ in panelen från mobilen', 500, 22, T.TEXT)
-    text(img, x, 164, 'IP-adress', 400, 15, T.MUTED)
-    text(img, x, 198, fit(ip or '', 500, 32, 250), 500, 32, T.TEXT)
-    text(img, 540, 164, 'Port', 400, 15, T.MUTED)
-    text(img, 540, 198, fit(port or '', 500, 32, 80), 500, 32, T.TEXT)
-    text(img, x, 228, fit(url, 400, 19, 342), 400, 19, T.MUTED)
-    _draw_start_block(img, x, 252, ip, 342)
+    text(img, x, 124, 'Ställ in panelen från mobilen', 500, 21, T.TEXT)
+    text(img, x, 158, 'IP-adress', 400, 15, T.MUTED)
+    text(img, x, 189, fit(ip or '', 500, 30, 240), 500, 30, T.TEXT)
+    text(img, 474, 158, 'Port', 400, 15, T.MUTED)
+    text(img, 474, 189, fit(port or '', 500, 30, 80), 500, 30, T.TEXT)
+    text(img, x, 218, fit(url, 400, 18, 320), 400, 18, T.MUTED)
+    text(img, x, 250, 'Skanna koden med mobilens kamera.', 400, 15, T.MUTED)
+    text(img, x, 270, 'Mobilen måste vara på samma Wi-Fi.', 400, 15, T.MUTED)
 
 
 def draw_settings_button(img, kind, pressed=False, hint=None):
-    """Knapparna Uppdatera, Starta om, Stäng av och Avsluta. hint: texten under namnet om den ska vara en annan än
-    standardtexten (Uppdatera visar versionsnumret)."""
+    """Knapparna Uppdatera, Avsluta, Starta om och Stäng av. hint: texten under namnet, en rad per del mellan " · " (Uppdatera
+    visar versionsnumret och incheckningen)."""
     x0, y0, x1, y1 = SBTN[kind]
     tx = POWER_TEXT[kind]
     clear(img, x0, y0, x1, y1)
     fill = blend(T.CARD, (255, 255, 255), 0.07) if pressed else T.CARD
     bbox(img, x0, y0, x1, y1, 20, fill, T.CARD_BORDER, 1)
-    icon(img, tx['icon'], 40, x0 + 24, y0 + (y1 - y0 - 40) // 2, _power_icon_color(kind))
-    mid = y0 + (y1 - y0) // 2
-    text(img, x0 + 84, mid - 3, tx['label'], 500, 24, T.TEXT)
-    text(img, x0 + 84, mid + 19, fit(hint or tx['hint'], 400, 16, x1 - x0 - 84 - 16), 400, 16, T.MUTED)
+    icon(img, tx['icon'], 40, x0 + 18, y0 + (y1 - y0 - 40) // 2, _power_icon_color(kind))
+    lines = hint.split(' · ')[:2] if hint else []
+    y = (y0 + y1) // 2 + 8 - 10 * len(lines)
+    text(img, x0 + 72, y, tx['label'], 500, 22, T.TEXT)
+    for i, s in enumerate(lines):
+        text(img, x0 + 72, y + 22 + 19 * i, fit(s, 400, 15, x1 - x0 - 84), 400, 15, T.MUTED)
 
 
 # ---------------------------------------------------------------- reglagen: ljusstyrka och tid tills skärmen släcks
@@ -691,14 +681,15 @@ def slider_text(row, idx):
 
 
 def draw_sliders_card(img, available=True):
-    """Kortet med de två reglagen (tomt). Raderna ritas sedan för sig med draw_slider_row."""
+    """Kortet med reglagen (tomt). Raderna ritas sedan för sig med draw_slider_row."""
     x0, y0, x1, y1 = SET_SLIDERS
     clear(img, x0, y0, x1, y1)
     bbox(img, x0, y0, x1, y1, 20, T.CARD, T.CARD_BORDER, 1)
     if not available:
-        text(img, 44, 480, 'Ingen styrbar bakgrundsbelysning hittades på den här enheten.', 400, 18, T.FOOT)
+        text(img, 44, 436, 'Ingen styrbar bakgrundsbelysning hittades på den här enheten.', 400, 18, T.FOOT)
         return
-    clear(img, 40, SLIDER_ROWS[1], 984, SLIDER_ROWS[1] + 1, color=T.CARD_BORDER)
+    for y in (SLIDER_ROWS[1] + 2, SLIDER_ROWS[1] + 84):
+        clear(img, 40, y, 984, y + 1, color=T.CARD_BORDER)
 
 
 def slider_knob_at(x, dim_idx, idx):

@@ -1278,6 +1278,10 @@ APP_JS = r''''use strict';
       bd.appendChild(h('p', { class: 'hint' }, 'Skärmen dimmas när plattan har ström. På batteri släcks den alltid. '
         + 'Första trycket höjer bara ljuset och går tillbaka till sidan du senast var på.'));
       var rows = h('div', { class: 'sect', role: 'group', 'aria-label': 'Tider då skärmen släcks helt' }, h('div', { class: 'lab' }, 'Släck helt under de här tiderna'));
+      if (sc.off_times.length) {
+        rows.appendChild(h('label', { class: 'check' }, h('input', { type: 'checkbox', class: 'switch', checked: sc.off_on, onchange: function () {
+          sc.off_on = this.checked; setDirty(true); render(); } }), h('span', null, 'Använd släcktiderna')));
+      }
       sc.off_times.forEach(function (t, i) {
         function tin(k, label) {
           return h('input', { type: 'time', value: t[k], 'aria-label': label, oninput: function () { t[k] = this.value; setDirty(true); } });
@@ -1288,9 +1292,11 @@ APP_JS = r''''use strict';
       });
       if (sc.off_times.length < max) {
         rows.appendChild(h('button', { type: 'button', class: 'btn', onclick: function () {
-          sc.off_times.push({ from: '22:00', to: '06:00' }); setDirty(true); render(); } }, icon('Plus', 's18'), 'Lägg till tid'));
+          sc.off_times.push({ from: '22:00', to: '06:00' }); sc.off_on = true; setDirty(true); render(); } }, icon('Plus', 's18'), 'Lägg till tid'));
       }
-      rows.appendChild(h('p', { class: 'hint' }, sc.off_times.length ? 'En tid får gå över midnatt. Övriga tider dimmas skärmen.' : 'Inga tider valda: skärmen dimmas dygnet runt.'));
+      rows.appendChild(h('p', { class: 'hint' }, !sc.off_times.length ? 'Inga tider valda: skärmen dimmas dygnet runt.'
+        : sc.off_on ? 'En tid får gå över midnatt. Övriga tider dimmas skärmen. Reglaget på panelen ändrar den första tiden.'
+        : 'Släcktiderna är avstängda: skärmen dimmas dygnet runt.'));
       bd.appendChild(rows);
       var opts = [['', 'Sidan som redan visas']].concat(cfg.tabs.map(function (t) { return [t.id, t.title || '(namnlös)']; }));
       var known = opts.some(function (o) { return o[0] === sc.idle_tab; });
@@ -1346,6 +1352,7 @@ APP_JS = r''''use strict';
         if (doc.ui) ['dim_step', 'dim_timeout'].forEach(function (k) { if (typeof doc.ui[k] === 'number') cfg.ui[k] = doc.ui[k]; });
         if (doc.screen && typeof doc.screen === 'object') {
           cfg.screen = { idle: doc.screen.idle === 'dim' ? 'dim' : 'off', idle_tab: String(doc.screen.idle_tab || ''),
+            off_on: doc.screen.off_on !== false,
             off_times: (Array.isArray(doc.screen.off_times) ? doc.screen.off_times : []).filter(function (t) { return t && t.from && t.to; })
               .slice(0, S.config.limits.off_times) };
         }
