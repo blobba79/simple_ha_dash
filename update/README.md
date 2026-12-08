@@ -12,7 +12,8 @@ Vill man ha pågående arbete åtskilt från det plattorna hämtar: lägg en gre
 
 ## Uppdatera från panelens skärm
 
-Knappen **Uppdatera** på panelens inställningssida (kugghjulet) kör `dash-update apply` som en egen tillfällig tjänst
+Knappen **Uppdatera** på panelens inställningssida (kugghjulet) kör `dash-update apply --dry-run`, frågar om det finns en ny
+version, och kör vid ja `dash-update apply`. Det görs som en egen tillfällig tjänst
 (`systemd-run --unit=dash-update-manual`) och visar versionen, hur det går och resultatet på skärmen (se `README.md`,
 "Uppdatera från skärmen"). Det är samma `apply` som över ssh, med samma kontroller och återställning; timern och
 `auto_apply` rörs inte. Knappen läser bara `VERSION.json` och avslutskoden/loggen från körningen.

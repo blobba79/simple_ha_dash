@@ -539,7 +539,7 @@ def draw_welcome(img, url, ip=None):
 # ---------------------------------------------------------------- inställningssidan (kugghjulet)
 # Överst: kortet med QR-kod, adress och hur man startar panelen igen (vänster) och knapparna Uppdatera, Starta om,
 # Stäng av och Avsluta (höger). Underst: två reglage, ljusstyrka (med två kulor när skärmen ska dimmas: dimmad och tänd)
-# och tid tills skärmen dimmas eller släcks.
+# och tid tills skärmen dimmas eller släcks, med varsin knapp till höger: Dimma ner och fliken i dimmat läge (sleepui.py).
 SET_LEFT = (16, 86, 636, 378)
 # fyra knappar i högerkolumnen (64 px höga, 12 px mellan): Uppdatera (med versionsnumret) överst, sedan Starta om,
 # Stäng av och Avsluta. Spelet har fått en egen ikon i överraden (GAME_RECT).
@@ -555,20 +555,19 @@ START_CMD = 'systemctl start dash-panel'
 
 SET_SLIDERS = (16, 388, 1008, 556)
 SLIDER_ROWS = (388, 472)            # radernas överkant: 0 = ljusstyrka, 1 = tid tills skärmen släcks (84 px per rad)
-SLIDER_ROW_RECT = ((36, 392, 988, 472), (36, 473, 988, 554))      # det som ritas om när ett reglage flyttas
-SLIDER_HIT = ((24, SLIDER_ROWS[0] + 38, 1000, SLIDER_ROWS[0] + 84), (24, SLIDER_ROWS[1] + 38, 1000, SLIDER_ROWS[1] + 82))
+SLIDER_ROW_RECT = ((36, 392, 736, 472), (36, 473, 736, 554))      # det som ritas om när ett reglage flyttas
+SLIDER_HIT = ((24, SLIDER_ROWS[0] + 38, 740, SLIDER_ROWS[0] + 84), (24, SLIDER_ROWS[1] + 38, 740, SLIDER_ROWS[1] + 82))
 SLIDER_N = ((BRIGHT_MAX - BRIGHT_MIN) // BRIGHT_STEP + 1, (OFF_MAX - OFF_MIN) // OFF_STEP + 1)     # 10 och 24 lägen
-SL_TRACK = (52, 972)                # spårets ändar
-SL_CX0, SL_CX1 = 70, 954            # kulans mittpunkt längst till vänster och höger
+SL_TRACK = (52, 720)                # spårets ändar
+SL_CX0, SL_CX1 = 70, 702            # kulans mittpunkt längst till vänster och höger
+SL_VALUE_X = 730                    # värdets högerkant
 SLIDER_TEXT = ({'label': 'Ljusstyrka', 'icon': 'Brightness6'},
                {'label': 'Skärmen släcks efter', 'icon': 'MonitorOff'})
 SLIDER_LABEL_DIM = 'Skärmen dimmas eller släcks efter'      # rad 1 när skärmen får dimmas
 
 POWER_TEXT = {
     'update': {'icon': 'CloudDownload', 'label': 'Uppdatera', 'hint': 'Hämtar senaste versionen från GitHub',
-               'ask': 'Uppdatera panelen?',
-               'ask_sub': 'Hämtar den senaste versionen från GitHub. Finns en ny version startar panelen om '
-                          'efter några sekunder. Finns ingen ny version händer ingenting.'},
+               'ask': 'Ny version finns. Vill du uppdatera?', 'ask_sub': ''},      # frågan får texten från updater.py
     'reboot': {'icon': 'Restart', 'label': 'Starta om', 'hint': 'Tar ungefär 40 sekunder',
                'ask': 'Starta om enheten?',
                'ask_sub': 'Panelen är borta i ungefär 40 sekunder medan enheten startar om.',
@@ -729,10 +728,10 @@ def draw_slider_row(img, row, idx, active=False, dim_idx=None, label=None):
     rbox(img, SL_TRACK[0], cy - 6, SL_TRACK[1], cy + 6, 6, T.SLIDER_EMPTY)
     rbox(img, SL_TRACK[0], cy - 6, cx + 1, cy + 6, 6, T.BLUE)
     if dim_idx is None:
-        text(img, 984, y0 + 36, slider_text(row, idx), 500, 24, T.BLUE_L if active else T.TEXT, anchor='rs')
+        text(img, SL_VALUE_X, y0 + 36, slider_text(row, idx), 500, 24, T.BLUE_L if active else T.TEXT, anchor='rs')
         _knob(img, cx, cy, bool(active), T.TEXT)
         return
-    x = 984
+    x = SL_VALUE_X
     for name, s, on in (('Tänd', slider_text(row, idx), active == 'bright'), ('Dimmad', slider_text(row, dim_idx), active == 'dim')):
         text(img, x, y0 + 36, s, 500, 24, T.BLUE_L if on else T.TEXT, anchor='rs')
         x -= text_width(s, 500, 24) + 10
@@ -773,14 +772,15 @@ def _start_box(img, ip, label_y):
 CBTN_AREA = (CBTN['cancel'][0], CBTN['cancel'][1], CBTN['ok'][2], CBTN['ok'][3])
 
 
-def draw_confirm_card(img, kind, ip=None):
-    """Frågan "Starta om enheten?" (knapparna ritas för sig med draw_confirm_buttons)."""
+def draw_confirm_card(img, kind, ip=None, sub=None):
+    """Frågan "Starta om enheten?" (knapparna ritas för sig med draw_confirm_buttons). sub: texten under frågan om den ska
+    vara en annan än standardtexten (Uppdatera visar vilken version som finns)."""
     tx = POWER_TEXT[kind]
     if kind == 'quit':
         last = _centered_card(img, kind, tx['ask'], tx['ask_sub'], dy=-30)
         _start_box(img, ip, last + 38)
     else:
-        _centered_card(img, kind, tx['ask'], tx['ask_sub'], dy=20)
+        _centered_card(img, kind, tx['ask'], sub or tx['ask_sub'], dy=0 if sub else 20)
 
 
 def draw_confirm_buttons(img, kind, pressed=None):
@@ -815,9 +815,11 @@ def draw_bye(img, kind, failed=False, ip=None):
 
 def draw_update_status(img, st):
     """Uppdateringens skärm: söker/installerar (kind busy) eller resultatet (current, ok, rolled, failed). st: dict med
-    kind, title, sub och done (resultatet visas till man trycker, annars efter en stund)."""
+    kind, title, sub, done (resultatet visas till man trycker, annars efter en stund) och check (går att avbryta)."""
     good = st['kind'] in ('busy', 'current', 'ok')
     _centered_card(img, 'update', st['title'], st['sub'], None if good else T.WARN, dy=40,
                    icon_color=T.GREEN if good else T.WARN)
     if st.get('done'):
         _centered(img, 512, 520, 'Tryck var som helst för att gå tillbaka', 400, 18, T.FOOT)
+    elif st.get('check'):
+        _centered(img, 512, 520, 'Tryck var som helst för att avbryta', 400, 18, T.FOOT)

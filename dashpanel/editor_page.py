@@ -1298,7 +1298,7 @@ APP_JS = r''''use strict';
         select(opts, known ? sc.idle_tab : '', function (v) { sc.idle_tab = v; setDirty(true); }))));
     }
     bd.appendChild(h('p', { class: 'hint' }, sc.idle === 'dim'
-      ? 'De två ljusnivåerna (tänd och dimmad) och hur snart skärmen dimmas ställer du in på panelen själv (kugghjulet). Valen här finns också där, under Dimma och släck.'
+      ? 'De två ljusnivåerna (tänd och dimmad) och hur snart skärmen dimmas ställer du in på panelen själv (kugghjulet). Valen här finns också där.'
       : 'Skärmens ljusstyrka och hur snart den släcks ställer du in på panelen själv (kugghjulet).'));
     return h('section', { class: 'card', id: 'screen-card' }, h('div', { class: 'hd' }, h('h2', null, 'Skärmen när ingen rört den')), bd);
   }

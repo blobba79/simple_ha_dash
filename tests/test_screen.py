@@ -299,23 +299,59 @@ class ScreenTest(unittest.TestCase):
         self.loop.run(61)
         self.assertEqual(self.p.idle, 'dim')
 
-    # ------------------------------------------------------------ sidan Dimma och släck på panelen
+    # ------------------------------------------------------------ valen på inställningssidan och sidan Släcktider
     def press(self, *name):
-        """Trycker mitt på knappen name på sidan Dimma och släck."""
-        rects = dict(SL.targets(self.p.cfg['screen'], self.p.cfg['tabs']))
+        """Trycker mitt på knappen name (på sidan som visas)."""
+        scr = self.p.cfg['screen']
+        rects = dict(SL.settings_targets(scr) + [(('open',), SL.OPEN_BTN)] if self.p.screen == 'settings' else SL.targets(scr))
         x0, y0, x1, y1 = rects[name]
         self.tap((x0 + x1) // 2, (y0 + y1) // 2)
 
     def open_sleep(self):
         self.p._open_settings()
-        self.tap((SL.OPEN_BTN[0] + SL.OPEN_BTN[2]) // 2, 46)
+        self.press('open')
         self.assertEqual(self.p.screen, 'sleep')
 
-    def test_sleep_page(self):
+    def test_settings_buttons(self):
         self.make()
+        self.p._open_settings()
+        self.press('open')                      # utan dimning finns varken släcktider eller flik att välja
+        r = SL.SET_BTN[('tab',)]
+        self.tap(r[0] + 50, r[1] + 30)
+        self.assertEqual((self.p.screen, self.p.cfg['screen']['idle_tab']), ('settings', ''))
+        self.press('dim')
+        self.assertEqual((self.p.idle_mode, self.p._dual()), ('dim', True))
+        seen = []
+        for _ in range(4):
+            self.press('tab')
+            seen.append(self.p.idle_tab)
+        self.assertEqual(seen, ['ljus', 'temp', 'graf', ''])
+        self.press('tab')
+        self.press('tab')
+        self.assertEqual(self.saved, [])
+        self.loop.run(3)                        # sparas en gång, när det varit lugnt
+        self.assertEqual(self.saved, [{'idle': 'dim', 'idle_tab': 'temp', 'off_times': []}])
+        self.loop.run(60)
+        self.assertEqual((self.p.idle, self.p.tab_idx), ('dim', 1))
+        self.tap(500, 300)
+        self.p._open_settings()
+        self.press('dim')                       # av igen: släcks, men fliken är ihågkommen
+        self.loop.run(61)
+        self.assertEqual((self.p.idle, self.level(), self.p.cfg['screen']['idle_tab']), ('off', 0, 'temp'))
+
+    def test_sliders_and_buttons_do_not_overlap(self):
+        for row, name in ((0, ('dim',)), (1, ('tab',))):
+            s, b = V.SLIDER_HIT[row], SL.SET_BTN[name]
+            self.assertLessEqual(s[2], b[0] - 4)
+            self.assertLessEqual(V.SLIDER_ROW_RECT[row][2], b[0])
+            for i in range(V.SLIDER_N[row]):
+                cx = V.slider_cx(row, i)
+                self.assertEqual(V.slider_idx_at(row, cx), i)
+                self.assertTrue(V.SLIDER_ROW_RECT[row][0] <= cx - 19 and cx + 19 <= V.SLIDER_ROW_RECT[row][2])
+
+    def test_sleep_page(self):
+        self.make(idle='dim', idle_tab='graf')
         self.open_sleep()
-        self.press('mode', 'dim')
-        self.press('page', 'graf')
         self.press('add')
         for _ in range(2):
             self.press('step', 'from', 'h', 1)
@@ -323,7 +359,7 @@ class ScreenTest(unittest.TestCase):
         self.press('step', 'to', 'm', 1)
         want = {'idle': 'dim', 'idle_tab': 'graf', 'off_times': [{'from': '00:55', 'to': '06:05'}]}
         self.assertEqual((self.p.cfg['screen'], self.saved), (want, []))
-        self.loop.run(3)                        # sparas en gång, när det varit lugnt
+        self.loop.run(3)
         self.assertEqual(self.saved, [want])
         self.assertEqual(config.normalize({'tabs': TABS, 'screen': want}), (self.cfg(**want), []))
         self.loop.run(60)                       # valen gäller utan omstart, och vilan lämnar sidan
@@ -336,19 +372,18 @@ class ScreenTest(unittest.TestCase):
         self.open_sleep()
         for _ in range(3):
             self.press('add')
-        self.assertNotIn(('add',), dict(SL.targets(self.p.cfg['screen'], self.p.cfg['tabs'])))
+        self.assertNotIn(('add',), dict(SL.targets(self.p.cfg['screen'])))
         self.press('slot', 1)
         self.press('step', 'from', 'h', -1)
         self.assertEqual([t['from'] for t in self.p.cfg['screen']['off_times']], ['22:00', '21:00', '22:00', '22:00'])
+        self.assertEqual(SL.times_text(self.p.cfg['screen']['off_times']), '22:00–06:00 +3')
         self.press('del')
         self.assertEqual([t['from'] for t in self.p.cfg['screen']['off_times']], ['22:00'] * 3)
         for _ in range(3):
             self.press('del')
-        self.assertEqual(self.p.cfg['screen']['off_times'], [])
-        self.press('mode', 'off')
-        self.assertEqual([n for n, _ in SL.targets(self.p.cfg['screen'], self.p.cfg['tabs'])], [('mode', 'dim'), ('mode', 'off')])
+        self.assertEqual([n for n, _ in SL.targets(self.p.cfg['screen'])], [('add',)])
         self.p.stop()                           # avslut innan det hunnit sparas
-        self.assertEqual(self.saved, [{'idle': 'off', 'idle_tab': '', 'off_times': []}])
+        self.assertEqual(self.saved, [{'idle': 'dim', 'idle_tab': '', 'off_times': []}])
 
     def test_sleep_page_back_and_replaced_config(self):
         self.make(idle='dim')
@@ -358,6 +393,9 @@ class ScreenTest(unittest.TestCase):
         self.loop.run(5)
         self.assertEqual((self.saved, self.p.cfg['screen']['off_times'], self.p.screen), ([], [], 'sleep'))
         self.tap(60, 46)
+        self.assertEqual(self.p.screen, 'settings')
+        self.press('open')
+        self.p.set_config(self.cfg(idle='off'))                     # utan dimning finns inga släcktider att visa
         self.assertEqual(self.p.screen, 'settings')
         self.tap(60, 46)
         self.assertEqual(self.p.screen, 'tab')
@@ -369,9 +407,8 @@ class ScreenTest(unittest.TestCase):
             self.assertEqual(SL.step_time(*args), want, args)
 
     def test_sleep_targets_do_not_overlap(self):
-        tabs = self.cfg(tabs=TABS + [dict(TABS[1], id='x', title='En flik med långt namn')])['tabs']
         for n in range(config.MAX_OFF_TIMES + 1):
-            rs = SL.targets({'idle': 'dim', 'idle_tab': '', 'off_times': NIGHT * n}, tabs)
+            rs = SL.targets({'idle': 'dim', 'idle_tab': '', 'off_times': NIGHT * n})
             for i, (a, r) in enumerate(rs):
                 self.assertTrue(16 <= r[0] < r[2] <= 1008 and 86 <= r[1] < r[3] <= 556, a)
                 for b, q in rs[i + 1:]:

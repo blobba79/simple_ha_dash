@@ -1,12 +1,13 @@
 """Manuell uppdatering från panelens inställningssida (knappen Uppdatera).
 
-Knappen kör `dash-update apply` (uppdateraren som hämtar panelen från GitHub, se update/README.md) som en egen
-tillfällig systemd-tjänst. Den lever därför kvar när uppdateraren startar om panelen mitt i uppdateringen. Resultatet
+Knappen kör först `dash-update apply --dry-run` (uppdateraren som hämtar panelen från GitHub, se update/README.md): den
+hämtar och kontrollerar senaste versionen utan att byta något. Finns en ny version frågar panelen, och vid ja körs
+`dash-update apply`. Båda körs som en egen tillfällig systemd-tjänst. Den lever därför kvar när uppdateraren startar om panelen mitt i uppdateringen. Resultatet
 läses ur en fil som tjänsten skriver sist (avslutskoden) och ur uppdaterarens logg. Panelen minns i en liten fil
 (`update.json`) att en uppdatering pågår, så att den nystartade panelen kan visa hur det gick.
 
 Uppdateraren själv (timer, auto_apply, kontroller, återställning) rörs inte: allt det gäller som förut. Den här
-modulen läser bara version och resultat och startar `dash-update apply` när någon trycker på knappen."""
+modulen läser bara version och resultat och startar `dash-update` när någon trycker på knappen."""
 import asyncio
 import json
 import os
@@ -27,7 +28,9 @@ PENDING_MAX_AGE = 900.0         # en uppdatering som är äldre än så här rä
 RC_OK, RC_ERR, RC_ROLLED_BACK, RC_BUSY, RC_CRITICAL, RC_NEEDS_OK, RC_DRIFT = 0, 1, 2, 3, 4, 5, 6
 
 SEARCH_TITLE = 'Söker efter ny version …'
-SEARCH_SUB = 'Finns en ny version installeras den och panelen startar om av sig själv.'
+SEARCH_SUB = 'Det tar några sekunder. Inget installeras än.'
+FETCH_TITLE = 'Hämtar ny version …'
+FETCH_SUB = 'Panelen startar om av sig själv om en stund.'
 FAIL_TITLE = 'Det gick inte att uppdatera'
 
 
@@ -147,17 +150,21 @@ class Updater(object):
         """Resultatet är visat: glöm markeringen och spåren efter körningen."""
         self._remove(self.marker, self.rc_file, self.log_file)
 
-    async def start(self):
-        """Startar `dash-update apply` som egen tjänst. Ger (läge, text): started, busy (en körning pågår redan),
+    async def start(self, check=False):
+        """Startar `dash-update apply` som egen tjänst (check: bara kolla, med --dry-run). Ger (läge, text): started, busy (en körning pågår redan),
         missing (ingen uppdaterare) eller error."""
         if not self.available():
             return 'missing', 'Uppdateraren (dash-update) finns inte på den här enheten.'
         self._remove(self.rc_file, self.log_file)
-        self._write_marker()
-        script = ('rc="$1"; rm -f "$rc"; "$2" apply >"$3" 2>&1; echo $? >"$rc.tmp"; mv "$rc.tmp" "$rc"')
+        if not check:                   # kontrollen startar inte om panelen: inget att ta upp efteråt
+            self._write_marker()
+        script = ('rc="$1"; bin="$2"; log="$3"; shift 3; rm -f "$rc"; "$bin" apply "$@" >"$log" 2>&1; '
+                  'echo $? >"$rc.tmp"; mv "$rc.tmp" "$rc"')
         cmd = [self.systemd_run, '--quiet', '--collect', '--no-block', '--unit=%s' % self.unit,
                '--description=Uppdatering av simple_ha_dash (knappen Uppdatera)',
                '/bin/sh', '-c', script, 'sh', self.rc_file, self.update_bin, self.log_file]
+        if check:
+            cmd.append('--dry-run')
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
                                                         stderr=asyncio.subprocess.PIPE)
@@ -205,8 +212,8 @@ class Updater(object):
             return ''
 
     def progress(self):
-        """Hur långt uppdateringen har kommit enligt loggen: dict med title och sub för skärmen. Först söker den (hämtar
-        grenen); när en ny version hittats står dess nummer och datum med."""
+        """Hur långt uppdateringen har kommit enligt loggen: dict med title och sub för skärmen. Först hämtas
+        grenen; sedan står versionens nummer och datum med."""
         log = self._log_text()
         m = None
         for m in re.finditer(r'ny version: ([0-9a-f]{7,40}) \((\d{4}-\d\d-\d\d)', log):
@@ -214,7 +221,21 @@ class Updater(object):
         if m:
             return {'title': 'Installerar ny version …',
                     'sub': 'Version %s (%s). Panelen startar om om en stund.' % (m.group(1)[:7], m.group(2))}
-        return {'title': SEARCH_TITLE, 'sub': SEARCH_SUB}
+        return {'title': FETCH_TITLE, 'sub': FETCH_SUB}
+
+    def check_outcome(self, rc):
+        """Resultatet av kontrollen (start(check=True)): som outcome, men kind new när en ny version finns att installera."""
+        m = None
+        if rc == RC_OK:
+            for m in re.finditer(r'ny version: ([0-9a-f]{7,40}) \((\d{4}-\d\d-\d\d)\) "(.*)"', self._log_text()):
+                pass
+        if m is None:
+            return self.outcome(rc)
+        name = m.group(3).strip()
+        name = name if len(name) <= 90 else name[:89].rstrip() + '…'
+        return {'kind': 'new', 'title': 'Ny version finns',
+                'sub': '%s (%s, %s). Nu körs version %s. Panelen startar om när den uppdateras.'
+                       % (name or 'Utan beskrivning', m.group(2), m.group(1)[:7], __version__)}
 
     def outcome(self, rc):
         """Resultatet som dict (kind current/ok/rolled/failed, title, sub) för avslutskoden rc."""

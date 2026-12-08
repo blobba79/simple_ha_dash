@@ -1,24 +1,26 @@
-"""Sidan Dimma och släck (öppnas från inställningssidan): vad skärmen gör när ingen rört den. Samma val som på
-redigeringssidan (screen i konfigurationen): dimma ner eller släck alltid, vilken flik som visas i dimmat läge och
-tiderna då skärmen släcks helt. Här finns måtten, vad ett tryck träffar, ändringarna och ritningen; ui.py sköter resten."""
+"""Skärmens vila på panelen: samma val som på redigeringssidan (screen i konfigurationen). Dimma på/av och vilken flik som
+visas i dimmat läge ställs in med varsin knapp bredvid reglagen på inställningssidan. Klockslagen då skärmen släcks helt har
+en egen sida, Släcktider, som öppnas från samma sida. Här finns måtten, vad ett tryck träffar, ändringarna och ritningen;
+ui.py sköter resten."""
 import copy
 
 from . import theme as T
 from .config import MAX_OFF_TIMES, minutes
 from .gfx import bbox, blend, fit, icon, text, text_width
-from .views import clear, fmt_seconds
+from .views import SLIDER_ROWS, clear, draw_toggle
 
-TITLE = 'Dimma och släck'
-OPEN_BTN = (540, 16, 796, 76)               # knappen på inställningssidan, mellan rubriken och klockan
-CARD_MODE = (16, 86, 1008, 196)
-CARD_PAGE = (16, 208, 1008, 328)
-CARD_TIMES = (16, 340, 1008, 556)
-MODE_BTN = {'dim': (564, 109, 772, 173), 'off': (784, 109, 992, 173)}
-PAGE_Y = (254, 314)
-SLOT_Y = (384, 444)
+TITLE = 'Släcktider'
+OPEN_BTN = (540, 16, 796, 76)               # knappen på inställningssidan, mellan rubriken och klockan (när skärmen dimmas)
+SET_BTN = {('dim',): (752, SLIDER_ROWS[0] + 9, 992, SLIDER_ROWS[0] + 75),       # till höger om ljusstyrkan
+           ('tab',): (752, SLIDER_ROWS[1] + 9, 992, SLIDER_ROWS[1] + 75)}       # till höger om tiden
+SAME_PAGE = 'Sidan som visas'
+DISABLED = (84, 84, 84)
+
+CARD = (16, 86, 1008, 376)
+SLOT_Y = (142, 206)
 SLOT_W, SLOT_GAP = 184, 12
-DEL_BTN = (832, 384, 992, 444)
-STEP_Y = (470, 534)
+DEL_BTN = (832, 142, 992, 206)
+STEP_Y = (240, 304)
 STEP_X = {'from': 92, 'to': 612}            # där stegknapparna börjar: [-] timme [+] : [-] minut [+]
 STEP_BTN, STEP_NUM, STEP_SEP = 64, 56, 12
 STEP_MIN = 5                                # minuterna ändras i femsteg
@@ -40,15 +42,21 @@ def step_time(hhmm, part, sign, other):
             return out
 
 
-def change(screen, name, slot):
+def next_tab(cur, tabs):
+    """Nästa val för fliken i dimmat läge: sidan som visas, sedan flikarna i ordning och runt igen."""
+    ids = [''] + [t['id'] for t in tabs]
+    return ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ''
+
+
+def change(screen, name, slot, tabs):
     """Ett tryck på name -> (ny screen, vald tid)."""
     s = copy.deepcopy(screen)
     times = s['off_times']
     kind = name[0]
-    if kind == 'mode':
-        s['idle'] = name[1]
-    elif kind == 'page':
-        s['idle_tab'] = name[1]
+    if kind == 'dim':
+        s['idle'] = 'off' if s['idle'] == 'dim' else 'dim'
+    elif kind == 'tab':
+        s['idle_tab'] = next_tab(s['idle_tab'], tabs)
     elif kind == 'slot':
         slot = name[1]
     elif kind == 'add' and len(times) < MAX_OFF_TIMES:
@@ -64,14 +72,6 @@ def change(screen, name, slot):
 
 
 # ---------------------------------------------------------------- mått och tryckytor
-def page_rects(tabs):
-    """[(flikens id, text, ruta)]: först sidan som redan visas, sedan flikarna."""
-    names = [('', 'Sidan som visas')] + [(t['id'], t['title']) for t in tabs]
-    n = len(names)
-    w = min(260, (960 - 12 * (n - 1)) // n)
-    return [(k, s, (32 + i * (w + 12), PAGE_Y[0], 32 + i * (w + 12) + w, PAGE_Y[1])) for i, (k, s) in enumerate(names)]
-
-
 def slot_rect(i):
     x = 32 + i * (SLOT_W + SLOT_GAP)
     return (x, SLOT_Y[0], x + SLOT_W, SLOT_Y[1])
@@ -88,14 +88,15 @@ def step_rects(end):
     return out
 
 
-def targets(screen, tabs):
-    """Allt som går att trycka på just nu: [(namn, ruta)]."""
-    out = [(('mode', k), r) for k, r in MODE_BTN.items()]
-    if screen['idle'] != 'dim':
-        return out
-    out += [(('page', k), r) for k, _, r in page_rects(tabs)]
+def settings_targets(screen):
+    """Knapparna bredvid reglagen på inställningssidan: [(namn, ruta)]. Fliken går bara att välja när skärmen dimmas."""
+    return [(n, r) for n, r in SET_BTN.items() if n == ('dim',) or screen['idle'] == 'dim']
+
+
+def targets(screen):
+    """Allt som går att trycka på på sidan Släcktider just nu: [(namn, ruta)]."""
     n = len(screen['off_times'])
-    out += [(('slot', i), slot_rect(i)) for i in range(n)]
+    out = [(('slot', i), slot_rect(i)) for i in range(n)]
     if n < MAX_OFF_TIMES:
         out.append((('add',), slot_rect(n)))
     if n:
@@ -106,75 +107,82 @@ def targets(screen, tabs):
 
 
 # ---------------------------------------------------------------- ritning
+def _box(img, r, pressed, fill=T.BTN_BG, border=T.CARD_BORDER, bg=T.CARD):
+    clear(img, *r, color=bg)
+    bbox(img, r[0], r[1], r[2], r[3], 16, blend(fill, (255, 255, 255), 0.09) if pressed else fill, border, 2)
+
+
 def _button(img, r, label, on=False, pressed=False, color=None, size=20):
-    fill, border, col = (T.BLUE_BG, T.BLUE, T.TEXT) if on else (T.BTN_BG, T.CARD_BORDER, color or T.MUTED)
-    if pressed:
-        fill = blend(fill, (255, 255, 255), 0.09)
-    clear(img, *r, color=T.CARD)
-    bbox(img, r[0], r[1], r[2], r[3], 16, fill, border, 2)
+    _box(img, r, pressed, *((T.BLUE_BG, T.BLUE) if on else ()))
     s = fit(label, 500, size, r[2] - r[0] - 20)
-    text(img, (r[0] + r[2] - text_width(s, 500, size)) / 2.0, (r[1] + r[3]) // 2 + 7, s, 500, size, col)
+    text(img, (r[0] + r[2] - text_width(s, 500, size)) / 2.0, (r[1] + r[3]) // 2 + 7, s, 500, size,
+         T.TEXT if on else (color or T.MUTED))
 
 
-def draw_open_button(img, pressed=False):
-    x0, y0, x1, y1 = OPEN_BTN
-    clear(img, x0, y0, x1, y1)
-    bbox(img, x0, y0, x1, y1, 18, blend(T.CARD, (255, 255, 255), 0.07) if pressed else T.CARD, T.CARD_BORDER, 2)
-    icon(img, 'Brightness6', 28, x0 + 16, 32, T.BLUE_L)
-    text(img, x0 + 54, 53, TITLE, 500, 20, T.TEXT)
-    icon(img, 'ChevronRight', 28, x1 - 36, 32, T.MUTED)
+def times_text(times):
+    """Släcktiderna i korthet: "22:00–06:00", "22:00–06:00 +1" eller "Inga"."""
+    if not times:
+        return 'Inga'
+    s = '%s–%s' % (times[0]['from'], times[0]['to'])
+    return s if len(times) == 1 else '%s +%d' % (s, len(times) - 1)
 
 
-def _card(img, r):
-    clear(img, *r)
-    bbox(img, r[0], r[1], r[2], r[3], 20, T.CARD, T.CARD_BORDER, 1)
-
-
-def draw(img, put, screen, tabs, slot, off_after, pressed):
-    """Ritar sidan. put(id, nyckel, ruta, funktion) ritar bara om det som ändrats; pressed: namnet på det som trycks."""
+def draw_settings(img, put, screen, tabs, pressed):
+    """Det som hör till vilan på inställningssidan: Dimma ner (på/av), fliken i dimmat läge och knappen Släcktider."""
     dim = screen['idle'] == 'dim'
+    title = next((t['title'] for t in tabs if t['id'] == screen['idle_tab']), SAME_PAGE)
+    r1, r2 = SET_BTN[('dim',)], SET_BTN[('tab',)]
+    p1, p2, p3 = (pressed == n for n in (('dim',), ('tab',), ('open',)))
+
+    def mode():
+        _box(img, r1, p1)
+        text(img, r1[0] + 18, (r1[1] + r1[3]) // 2 + 7, 'Dimma ner', 500, 20, T.TEXT)
+        draw_toggle(img, r1[2] - 98, (r1[1] + r1[3]) // 2 - 24, dim)
+    put('setdim', (dim, p1), r1, mode)
+
+    def tab():
+        _box(img, r2, p2)
+        text(img, r2[0] + 18, r2[1] + 27, 'Visa när dimmad', 400, 15, T.MUTED if dim else DISABLED)
+        text(img, r2[0] + 18, r2[1] + 51, fit(title, 500, 20, r2[2] - r2[0] - 64), 500, 20, T.TEXT if dim else DISABLED)
+        icon(img, 'ChevronRight', 28, r2[2] - 38, (r2[1] + r2[3]) // 2 - 14, T.MUTED if dim else DISABLED)
+    put('settab', (dim, title, p2), r2, tab)
+
+    times = times_text(screen['off_times']) if dim else None
+
+    def opener():
+        clear(img, *OPEN_BTN)
+        if times is None:
+            return                          # utan dimning släcks skärmen alltid: inga tider att välja
+        x0, y0, x1, y1 = OPEN_BTN
+        bbox(img, x0, y0, x1, y1, 18, blend(T.CARD, (255, 255, 255), 0.07) if p3 else T.CARD, T.CARD_BORDER, 2)
+        icon(img, 'MonitorOff', 28, x0 + 16, 32, T.BLUE_L)
+        text(img, x0 + 58, 41, TITLE, 400, 15, T.MUTED)
+        text(img, x0 + 58, 64, times, 500, 20, T.TEXT)
+        icon(img, 'ChevronRight', 28, x1 - 36, 32, T.MUTED)
+    put('setopen', (times, p3), OPEN_BTN, opener)
+
+
+def draw(img, put, screen, slot, pressed):
+    """Ritar sidan Släcktider. put(id, nyckel, ruta, funktion) ritar bara om det som ändrats; pressed: det som trycks."""
     times = screen['off_times']
 
     def btn(name, r, label, on=False, color=None, size=20):
         pr = pressed == name
-        put(('sl', name), (r, label, on, pr, dim), r, lambda: _button(img, r, label, on, pr, color, size))
+        put(('sl', name), (r, label, on, pr), r, lambda: _button(img, r, label, on, pr, color, size))
 
-    def mode_card():
-        _card(img, CARD_MODE)
-        text(img, 36, 134, 'När ingen rört skärmen på %s' % fmt_seconds(off_after), 500, 21, T.TEXT)
-        text(img, 36, 163, 'På batteri släcks skärmen alltid.' if dim else 'Skärmen släcks helt, även när plattan har ström.', 400, 17, T.MUTED)
-    put('slmode', (dim, off_after), CARD_MODE, mode_card)
-    btn(('mode', 'dim'), MODE_BTN['dim'], 'Dimma ner', dim)
-    btn(('mode', 'off'), MODE_BTN['off'], 'Släck alltid', not dim)
-
-    def page_card():
-        _card(img, CARD_PAGE)
-        text(img, 36, 239, 'Visa när skärmen är dimmad', 400, 18, T.MUTED)
-
-    def times_card():
-        _card(img, CARD_TIMES)
-        text(img, 36, 371, 'Släck helt under de här tiderna', 400, 18, T.MUTED)
+    def card():
+        clear(img, *CARD)
+        bbox(img, CARD[0], CARD[1], CARD[2], CARD[3], 20, T.CARD, T.CARD_BORDER, 1)
+        text(img, 36, 124, 'Släck skärmen helt under de här tiderna', 500, 21, T.TEXT)
+        text(img, 36, 350, ('Övriga tider dimmas skärmen om plattan har ström. ' if times else '') + 'På batteri släcks den alltid.',
+             400, 17, T.MUTED)
         if not times:
-            text(img, 36, 508, 'Inga tider valda: skärmen dimmas dygnet runt.', 400, 18, T.FOOT)
+            text(img, 36, 279, 'Inga tider valda: skärmen dimmas dygnet runt.', 400, 18, T.FOOT)
             return
         for end, label in (('from', 'Från'), ('to', 'Till')):
-            text(img, STEP_X[end] - 14, 509, label, 500, 20, T.TEXT, anchor='rs')
-            text(img, STEP_X[end] + 2 * STEP_BTN + STEP_NUM + 3, 510, ':', 500, 24, T.TEXT)
-
-    if not dim:
-        area = (16, CARD_PAGE[1], 1008, CARD_TIMES[3])
-
-        def off_info():
-            clear(img, *area)
-            text(img, 36, 250, 'Välj Dimma ner för att ställa in släcktider och vilken sida som visas.', 400, 18, T.FOOT)
-        put('sloff', True, area, off_info)
-        return
-    put('slpage', True, CARD_PAGE, page_card)
-    pages = page_rects(tabs)
-    cur = screen['idle_tab'] if any(k == screen['idle_tab'] for k, _, _ in pages) else ''
-    for k, label, r in pages:
-        btn(('page', k), r, label, k == cur)
-    put('sltimes', True, CARD_TIMES, times_card)
+            text(img, STEP_X[end] - 14, STEP_Y[0] + 39, label, 500, 20, T.TEXT, anchor='rs')
+            text(img, STEP_X[end] + 2 * STEP_BTN + STEP_NUM + 3, STEP_Y[0] + 40, ':', 500, 24, T.TEXT)
+    put('sltimes', True, CARD, card)
     for i, t in enumerate(times):
         btn(('slot', i), slot_rect(i), '%s–%s' % (t['from'], t['to']), i == slot)
     if len(times) < MAX_OFF_TIMES:
@@ -192,5 +200,5 @@ def draw(img, put, screen, tabs, slot, off_after, pressed):
 
                 def num(nr=nr, s=s):
                     clear(img, *nr, color=T.CARD)
-                    text(img, (nr[0] + nr[2] - text_width(s, 500, 26)) / 2.0, 511, s, 500, 26, T.TEXT)
+                    text(img, (nr[0] + nr[2] - text_width(s, 500, 26)) / 2.0, nr[1] + 41, s, 500, 26, T.TEXT)
                 put(('slnum', end, part), s, nr, num)

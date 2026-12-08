@@ -240,7 +240,7 @@ class App(object):
         log('konfigurationen inläst')
 
     def save_config(self):
-        """Sparar konfigurationen efter en ändring på panelen själv (sidan Dimma och släck). True om det gick."""
+        """Sparar konfigurationen efter en ändring på panelen själv (inställningarna för dimning och släcktider). True om det gick."""
         try:
             cfgmod.save(self.cfg, self.config_path)
         except OSError as e:

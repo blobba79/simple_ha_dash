@@ -41,7 +41,7 @@ och sedan `rm -rf /opt/dash-panel`. Panelens interna namn är `dash-panel` (kata
 
 Programkoden ligger i `dashpanel/` (`ui.py` gränssnitt och pek, `views.py` ritning, `sysinfo.py` Wi-Fi-styrka och
 omstart/avstängning/avslut, `battery.py` batteriets laddnivå, `display.py` bakgrundsbelysning och skärminställningar,
-`sleepui.py` sidan Dimma och släck, `qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
+`sleepui.py` valen för dimning och sidan Släcktider, `qr.py` QR-bild och spelplattformen: `gamesdk.py` det spel skriver mot (basklassen `GameBase`, ritverktyg, sparfil),
 `gamelib.py` som hittar, kontrollerar och laddar spelfilerna, `gamepick.py` spelväljaren, `gamesync.py` knappen Uppdatera
 spel och `gamecheck.py` provet en spelförfattare kör på sin fil). Spelen själva ligger i `games/` (utanför `dashpanel/`).
 `dashpanel/qrcodegen.py` är Project Nayukis QR-biblioteket (MIT-licens, medföljer oförändrat med licenstexten i filens
@@ -124,7 +124,7 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
 - **Inställningssidan** (kugghjulet): QR-kod till redigeringssidan
   (`http://<dashs adress>:8099`, mobilen måste vara på samma Wi-Fi), adressen, IP och port i klartext, hur man startar
   panelen igen efter Avsluta (`ssh root@<IP>` och `systemctl start dash-panel`), knapparna **Uppdatera** (med
-  versionsnumret, se nedan), **Starta om**, **Stäng av** och **Avsluta** samt två reglage. Knapparna ber om bekräftelse först. Starta om och Stäng av kör `systemctl reboot` /
+  versionsnumret, se nedan), **Starta om**, **Stäng av** och **Avsluta** samt två reglage med varsin knapp till höger (**Dimma ner** och **Visa när dimmad**). Starta om, Stäng av och Avsluta ber om bekräftelse först; Uppdatera kollar först och frågar om det finns något nytt. Starta om och Stäng av kör `systemctl reboot` /
   `systemctl poweroff` (ren nedstängning); efter avstängning måste strömsladden dras ur och sättas i. **Avsluta**
   stoppar bara panelens tjänst (`systemctl stop --no-block dash-panel.service`): skärmen går tillbaka till
   textkonsolen, enheten och ssh fortsätter, redigeringssidan försvinner med panelen och tjänsten startas inte om
@@ -137,9 +137,10 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
   eller knapp). Skärmen släcks inte medan man drar i ett reglage eller medan enheten stängs ned. När panelen stannar,
   hur det än sker, tänds skärmen igen så att konsolen syns (panelen gör det själv, tjänsten har en `ExecStopPost`
   som reserv). Finns ingen styrbar bakgrundsbelysning visas ett besked i stället för reglagen och skärmen släcks aldrig.
-- **Dimma i stället för att släcka** väljs på panelen (kugghjulet, knappen **Dimma och släck**) eller på redigeringssidan under
-  **Allmänt**, *Skärmen när ingen rört den*. Det är samma val (`screen` i konfigurationen). På panelen gäller de direkt och
-  sparas efter ett par sekunder; klockslagen ändras med minus och plus, minuterna i femsteg.
+- **Dimma i stället för att släcka** väljs på panelen (kugghjulet) eller på redigeringssidan under **Allmänt**, *Skärmen när
+  ingen rört den*. Det är samma val (`screen` i konfigurationen). På panelen gäller de direkt och sparas efter ett par sekunder:
+  **Dimma ner** slår av och på, **Visa när dimmad** byter till nästa flik för varje tryck, och **Släcktider** i överraden (syns när
+  dimningen är på) öppnar klockslagen, som ändras med minus och plus, minuterna i femsteg.
   Standard är **Släck alltid** (`idle: "off"`), som beskrivs ovan. Med **Dimma ner** (`idle: "dim"`):
   - Ljusstyrkans reglage på inställningssidan får två kulor: *Dimmad* (standard 20 %) och *Tänd*. Den dimmade nivån syns på
     skärmen medan man drar i den. Kulorna går inte förbi varandra.
@@ -173,9 +174,12 @@ namnet (silead_ts); kan åsidosättas med `DASH_INPUT`.
 ## Uppdatera från skärmen
 Knappen **Uppdatera** på inställningssidan visar versionen (`Version 1.1 · 9efc105`: paketets versionsnummer,
 `__version__` i `dashpanel/__init__.py`, och incheckningen som `dash-update` installerade, ur `/opt/dash-panel/VERSION.json`).
-Ett tryck ger en fråga; **Uppdatera** kör då `dash-update apply` (se `update/README.md`) som en egen tillfällig
-systemd-tjänst (`dash-update-manual`), så att den lever kvar när uppdateraren startar om panelen. Skärmen visar
-"Söker efter ny version …", sedan "Installerar ny version …" med versionens nummer, och till sist resultatet:
+Ett tryck kollar först om det finns något nytt ("Söker efter ny version …", går att avbryta): `dash-update apply --dry-run`
+hämtar och kontrollerar senaste versionen utan att byta något. Finns en ny version visas vad den heter och frågan
+**Vill du uppdatera?**. Vid ja körs `dash-update apply` (se `update/README.md`). Båda körs som en egen tillfällig
+systemd-tjänst (`dash-update-manual`), så att installationen lever kvar när uppdateraren startar om panelen. Skärmen visar
+"Hämtar ny version …", sedan "Installerar ny version …" med versionens nummer, och till sist resultatet. Finns inget nytt, eller
+går det inte att uppdatera, visas det direkt utan fråga:
 - **Du har senaste versionen** (inget nytt att hämta, inget startas om),
 - **Uppdaterad** (panelen har startats om och visar den nya versionen; den nystartade panelen tar upp tråden själv
   eftersom panelen minns i `/var/lib/dash-panel/update.json` att en uppdatering pågår),
@@ -297,7 +301,8 @@ eller `/var/lib` och visar inget batteri om inget av detta anges.
 ## Prov
 
     python3 -m dashpanel.gamecheck games/blockpussel.py    # provar en enskild spelfil (se games/SKAPA-SPEL.md)
-    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka, reglaget med två kulor och sidan Dimma och släck
+    python3 tests/test_screen.py                           # skärmen: dimma, släcka, väcka, reglaget med två kulor, knapparna och sidan Släcktider
+    python3 tests/test_update.py                           # knappen Uppdatera: kolla först, fråga sedan
     python3 update/tests/test_dash_update.py               # uppdateraren mot ett lokalt git-repo och en låtsas-systemctl
 
 På dash (när ingen sitter vid skärmen): `tools/fbshot.py` sparar en skärmbild av det som visas och

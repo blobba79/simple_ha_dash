@@ -11,7 +11,7 @@ import time
 import traceback
 
 from . import __version__, colorui as CU, config as cfgmod, display as displaymod, gamelib, gamesdk, graph as G, model, \
-    sleepui as SL, theme as T, views as V
+    sleepui as SL, theme as T, updater as updatermod, views as V
 from .gfx import H, W, fit, hex_rgb
 
 NAV_MAX_END = 802.0         # flikraden får inte nå klockan (klocka, spelikon och kugghjul sitter till höger)
@@ -23,7 +23,7 @@ UPDATE_TIMEOUT = 300.0      # längre än så här väntar panelen inte på att 
 UPDATE_RESULT_SECONDS = 8.0 # så länge resultatet av en uppdatering visas innan inställningarna kommer tillbaka
 HIT_SLOP = 16               # så många pixlar får fingret glida från ytan och ändå räknas som tryck
 SLOW_DRAW = 0.0 if os.environ.get('DASH_PERF') else 0.12   # logga ritningar som tar längre (sekunder)
-SCREEN_SAVE_DELAY = 2.0     # sparar valen på sidan Dimma och släck när det varit lugnt så här länge
+SCREEN_SAVE_DELAY = 2.0     # sparar valen för dimning och släcktider när det varit lugnt så här länge
 STATE_SAVE_DELAY = 8.0        # sparar minnet först när det varit lugnt en stund (sparar SD-kortet)
 DRAW_MIN_INTERVAL = 0.03    # tätast ritning vid pågående händelseflöde (reglagedrag, många uppdateringar)
 SEND_MIN_INTERVAL = 0.25    # tätast skickade ljusstyrkor under drag (ca 4 per sekund)
@@ -66,9 +66,10 @@ class Panel(object):
         self.last_pct = {}
         self.last_rgb = {}
         self.drawn = {}
-        self.screen = 'tab'                     # tab | dim | graph | settings | sleep | confirm | bye | game
+        self.screen = 'tab'                     # tab | dim | graph | settings | sleep (släcktider) | confirm | bye | game
         self.confirm_kind = None                # update | reboot | poweroff | quit (visas i confirm och bye)
-        self.update_state = None                # dict(kind, title, sub, done) medan uppdateringen visas (screen bye)
+        self.update_state = None                # dict(kind, title, sub, done, check) medan uppdateringen visas (screen bye)
+        self.new_version = ''                   # vad frågan om att uppdatera säger om den nya versionen
         self.updater = self.hints.get('updater')    # updater.Updater eller None (provmiljö utan uppdaterare)
         self._update_timer = None
         self._update_t0 = 0.0
@@ -76,7 +77,7 @@ class Panel(object):
         self.idle = None                        # None (tänd) | 'dim' | 'off': i vila väcker nästa tryck bara skärmen
         self._idle_from = None                  # sidan som visades när vilan började (dit går man tillbaka vid väckning)
         self.slider_active = None               # 0 (ljusstyrka) | 1 (släcktid) medan ett reglage dras
-        self.sleep_slot = 0                     # vald släcktid på sidan Dimma och släck
+        self.sleep_slot = 0                     # vald släcktid på sidan Släcktider
         self._screen_timer = None               # väntar på att spara valen därifrån
         self.slider_knob = None                 # ljusstyrkans kula under fingret: bright | dim | None (inte avgjort)
         self._swallow = False                   # väckningstrycket ska inte räknas som tryck på något
@@ -139,6 +140,8 @@ class Panel(object):
             self._screen_timer.cancel()
             self._screen_timer = None
         self._use_screen(cfg['screen'])
+        if self.screen == 'sleep' and not self._dual():
+            self.screen = 'settings'            # dimningen stängdes av på redigeringssidan: inga släcktider att visa
         if self.tab_idx >= len(cfg['tabs']):
             self.tab_idx = 0
         if self.screen == 'graph' and self.graph_item is not None and \
@@ -160,7 +163,7 @@ class Panel(object):
                 self._go_idle(self._idle_kind())        # nya tider eller en annan sida gäller direkt, skärmen väcks inte
 
     def _use_screen(self, scr):
-        """Tar valen för skärmens vila i bruk (från konfigurationen eller sidan Dimma och släck)."""
+        """Tar valen för skärmens vila i bruk (från konfigurationen eller inställningssidan)."""
         self.cfg['screen'] = scr
         self.idle_mode, self.idle_tab = scr['idle'], scr['idle_tab']
         self.off_times = [(cfgmod.minutes(t['from']), cfgmod.minutes(t['to'])) for t in scr['off_times']]
@@ -810,8 +813,8 @@ class Panel(object):
 
     def _hit(self, x, y):
         if self.screen == 'bye':
-            if self.update_state and self.update_state.get('done'):
-                return ('byeok', None, (0, 0, W, H))        # resultatet av en uppdatering: tryck var som helst
+            if self.update_state and (self.update_state.get('done') or self.update_state.get('check')):
+                return ('byeok', None, (0, 0, W, H))        # resultatet, eller avbryt sökningen: tryck var som helst
             return None
         if _inside(V.GEAR_HIT, x, y):
             return ('gear', None, V.GEAR_HIT)
@@ -917,8 +920,11 @@ class Panel(object):
             if _inside(V.SBTN[name], x, y):
                 return ('sbtn', name, V.SBTN[name])
         if self._sliders_on():
-            if _inside(SL.OPEN_BTN, x, y, 4):
-                return ('sleep', None, SL.OPEN_BTN)
+            if self._dual() and _inside(SL.OPEN_BTN, x, y, 4):
+                return ('sl', ('open',), SL.OPEN_BTN)
+            for name, r in SL.settings_targets(self.cfg['screen']):
+                if _inside(r, x, y, 4):
+                    return ('sl', name, r)
             for row in (0, 1):
                 if _inside(V.SLIDER_HIT[row], x, y):
                     return ('sset', row, V.SLIDER_HIT[row])
@@ -927,7 +933,7 @@ class Panel(object):
     def _hit_sleep(self, x, y):
         if self._back_rect and _inside(self._back_rect, x, y, 8):
             return ('back', None, self._back_rect)
-        for name, r in SL.targets(self.cfg['screen'], self.cfg['tabs']):
+        for name, r in SL.targets(self.cfg['screen']):
             if _inside(r, x, y):
                 return ('sl', name, r)
         return None
@@ -951,8 +957,6 @@ class Panel(object):
             return ('gear', 0)
         if t[0] == 'game':
             return ('game', 0)
-        if t[0] == 'sleep':
-            return ('sleep', 0)
         if t[0] in ('sbtn', 'cbtn', 'sl'):
             return (t[0], t[1])
         return None
@@ -1069,13 +1073,16 @@ class Panel(object):
             self._update_close()
             return
         if kind == 'sbtn':
-            self._open_confirm(t[1])
-            return
-        if kind == 'sleep':
-            self._open_sleep()
+            if t[1] == 'update':
+                self._check_update()            # kolla först, fråga bara om det finns något nytt
+            else:
+                self._open_confirm(t[1])
             return
         if kind == 'sl':
-            self._sleep_change(t[1])
+            if t[1] == ('open',):
+                self._open_sleep()
+            else:
+                self._sleep_change(t[1])
             return
         if kind == 'cbtn':
             if t[1] == 'cancel':
@@ -1142,9 +1149,6 @@ class Panel(object):
     def _draw_settings(self):
         img = self.s.img
         self._header('Inställningar', 'Tillbaka')
-        if self._sliders_on():
-            pr = self.pressed == ('sleep', 0)
-            self._put('sleepbtn', pr, SL.OPEN_BTN, lambda pr=pr: SL.draw_open_button(img, pr))
         url, ip, port = self._net_info()
         self._put('scard', (url, ip, port), V.SET_LEFT, lambda: V.draw_settings_left(img, url, ip, port))
         version = self._version_text()
@@ -1166,13 +1170,17 @@ class Panel(object):
                 self._put(('srow', row), (idx, act, dim, label), V.SLIDER_ROW_RECT[row],
                           lambda row=row, idx=idx, act=act, dim=dim, label=label:
                           V.draw_slider_row(img, row, idx, act, dim, label))
+            SL.draw_settings(img, self._put, self.cfg['screen'], self.cfg['tabs'], self._sl_pressed())
         self._draw_footer(self.now())
 
-    # sidan Dimma och släck: samma val som på redigeringssidan, sparas i samma konfiguration
+    # skärmens vila (knapparna bredvid reglagen och sidan Släcktider): samma val som på redigeringssidan, sparas i samma
+    # konfiguration
+    def _sl_pressed(self):
+        return self.pressed[1] if (self.pressed and self.pressed[0] == 'sl') else None
+
     def _draw_sleep(self):
         self._header(SL.TITLE, 'Tillbaka')
-        pr = self.pressed[1] if (self.pressed and self.pressed[0] == 'sl') else None
-        SL.draw(self.s.img, self._put, self.cfg['screen'], self.cfg['tabs'], self.sleep_slot, self.display.off_after, pr)
+        SL.draw(self.s.img, self._put, self.cfg['screen'], self.sleep_slot, self._sl_pressed())
         self._draw_footer(self.now())
 
     def _open_sleep(self):
@@ -1184,9 +1192,9 @@ class Panel(object):
         self._arm_dim_timer()
 
     def _sleep_change(self, name):
-        """Ett tryck på sidan: gäller direkt, sparas när det varit lugnt en stund (sparar SD-kortet)."""
+        """Ett tryck på ett av valen: gäller direkt, sparas när det varit lugnt en stund (sparar SD-kortet)."""
         old = self.cfg['screen']
-        new, slot = SL.change(old, name, self.sleep_slot)
+        new, slot = SL.change(old, name, self.sleep_slot, self.cfg['tabs'])
         self.sleep_slot = slot
         if new == old:
             self.request_refresh(urgent=True)
@@ -1195,7 +1203,7 @@ class Panel(object):
         if self._screen_timer is not None:
             self._screen_timer.cancel()
         self._screen_timer = self.loop.call_later(SCREEN_SAVE_DELAY, self._save_screen)
-        if name[0] in ('mode', 'add', 'del'):
+        if name[0] in ('add', 'del'):
             self.render_all()                   # kort och knappar kommer till eller försvinner
         else:
             self.request_refresh(urgent=True)
@@ -1212,7 +1220,8 @@ class Panel(object):
         self._header('Inställningar', 'Tillbaka')
         pr = self.pressed[1] if (self.pressed and self.pressed[0] == 'cbtn') else None
         ip = self._net_info()[1]
-        self._put('confirm', (kind, ip), (0, 84, W, 564), lambda: V.draw_confirm_card(img, kind, ip))
+        sub = self.new_version if kind == 'update' else None
+        self._put('confirm', (kind, ip, sub), (0, 84, W, 564), lambda: V.draw_confirm_card(img, kind, ip, sub))
         self._put('cbtns', (kind, pr), V.CBTN_AREA, lambda: V.draw_confirm_buttons(img, kind, pr))
         self._draw_footer(self.now())
 
@@ -1223,8 +1232,8 @@ class Panel(object):
         self._put('head', ('bye',), (0, 10, W, 82), lambda: V.clear(img, 0, 10, W, 82))
         st = self.update_state
         if kind == 'update':
-            st = st or {'kind': 'busy', 'title': 'Söker efter ny version …', 'sub': '', 'done': False}
-            key = (kind, st['kind'], st['title'], st['sub'], bool(st.get('done')))
+            st = st or {'kind': 'busy', 'title': updatermod.FETCH_TITLE, 'sub': '', 'done': False}
+            key = (kind, st['kind'], st['title'], st['sub'], bool(st.get('done')), bool(st.get('check')))
             self._put('bye', key, (0, 84, W, 564), lambda: V.draw_update_status(img, st))
         else:
             self._put('bye', (kind, failed, ip), (0, 84, W, 564), lambda: V.draw_bye(img, kind, failed, ip))
@@ -1315,40 +1324,48 @@ class Panel(object):
             self.log('kunde inte läsa versionen:', repr(e))
             return 'Version %s' % __version__
 
+    def _check_update(self):
+        """Knappen Uppdatera: kolla om det finns en ny version (inget installeras). Finns den kommer frågan
+        (_check_result), annars visas att man har den senaste."""
+        self.log('sökning efter ny version begärd från skärmen')
+        self._show_update(updatermod.SEARCH_TITLE, updatermod.SEARCH_SUB, True)
+
     def _do_update(self):
-        """Bekräftad uppdatering: visa det på skärmen och starta uppdateraren (dash-update apply) som egen tjänst. Finns
-        en ny version startar uppdateraren om panelen; den nya panelen visar sedan resultatet (_resume_update)."""
+        """Bekräftad uppdatering: visa det på skärmen och starta uppdateraren (dash-update apply) som egen tjänst.
+        Uppdateraren startar om panelen; den nya panelen visar sedan resultatet (_resume_update)."""
+        self.log('uppdatering begärd från skärmen')
+        self._show_update(updatermod.FETCH_TITLE, updatermod.FETCH_SUB, False)
+
+    def _show_update(self, title, sub, check):
         if self._dim_timer is not None:
             self._dim_timer.cancel()
             self._dim_timer = None
         self.confirm_kind = 'update'
         self.screen = 'bye'
         self.bye_failed = False
-        self.update_state = {'kind': 'busy', 'title': 'Söker efter ny version …',
-                             'sub': 'Finns en ny version installeras den och panelen startar om av sig själv.',
-                             'done': False}
+        st = self.update_state = {'kind': 'busy', 'title': title, 'sub': sub, 'done': False, 'check': check}
         self.touch = None
         self.pressed = None
-        self.log('uppdatering begärd från skärmen')
         self.render_all()
-        self.loop.create_task(self._start_update())
+        self.loop.create_task(self._start_update(st))
 
-    async def _start_update(self):
+    async def _start_update(self, st):
         u = self.updater
         res = ('missing', 'Uppdateringen är inte tillgänglig här.')
         if u is not None:
             try:
-                res = await u.start()
+                res = await u.start(check=st['check'])
             except Exception as e:      # ska aldrig fälla panelen
                 self.log('fel vid start av uppdateringen: %r' % (e,))
                 res = ('error', 'Kunde inte starta uppdateringen.')
-        if self._stopped or self.screen != 'bye' or self.update_state is None or self.update_state.get('done'):
+        if self._stopped or self.screen != 'bye' or self.update_state is not st or st['done']:
             return
-        if res[0] in ('started', 'busy'):
+        if res[0] == 'started' or (res[0] == 'busy' and not st['check']):
             self._update_t0 = self.loop.time()
             self._arm_update_poll()
         else:
-            self._update_result({'kind': 'failed', 'title': 'Det gick inte att uppdatera', 'sub': res[1]})
+            sub = 'En sökning eller uppdatering pågår redan. Försök igen om en stund.' if res[0] == 'busy' else res[1]
+            self._update_result({'kind': 'failed', 'title': updatermod.FAIL_TITLE, 'sub': sub})
 
     def _arm_update_poll(self):
         if self._update_timer is not None:
@@ -1364,9 +1381,12 @@ class Panel(object):
         try:
             rc = u.finished()
             if rc is not None:
-                self._update_result(u.outcome(rc))
+                if st.get('check'):
+                    self._check_result(u.check_outcome(rc))
+                else:
+                    self._update_result(u.outcome(rc))
                 return
-            prog = u.progress()
+            prog = None if st.get('check') else u.progress()
         except Exception as e:      # ska aldrig fälla panelen
             self.log('fel när uppdateringen lästes av: %r' % (e,))
             prog = None
@@ -1377,6 +1397,18 @@ class Panel(object):
             self._update_result(u.timeout_outcome())
             return
         self._arm_update_poll()
+
+    def _check_result(self, res):
+        """Sökningen är klar: fråga om en ny version ska installeras, eller visa varför det inte finns något att fråga om."""
+        if res['kind'] != 'new':
+            self._update_result(res)
+            return
+        self.updater.clear()
+        self.log('ny version finns: %s' % res['sub'])
+        self.update_state = None
+        self.new_version = res['sub']
+        self._last_touch = self.loop.time()     # sökningen kan ha tagit längre tid än skärmens: låt frågan hinna läsas
+        self._open_confirm('update')
 
     def _update_result(self, res):
         """Visar hur uppdateringen gick (tills man trycker, eller UPDATE_RESULT_SECONDS) och glömmer att den pågick."""
