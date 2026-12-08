@@ -43,13 +43,13 @@ CANDY = [
     (251, 146, 60),   # 5 orange
 ]
 
-# --- tid (centisekunder) ---
-INIT_TIME = 9000
-TIME_3 = 150
-TIME_4 = 250
-TIME_5 = 400
-TIME_SPECIAL = 200
-MAX_TIME = 15000
+# --- tid (1 sekund = 100 enheter) ---
+INIT_TIME = 2000     # starta med 20s
+TIME_3 = 100         # 3-match = +1s
+TIME_4 = 200         # 4-match = +2s
+TIME_5 = 300         # 5-match = +3s
+TIME_SPECIAL = 500   # extramatchning (special aktiveras) = +5s
+MAX_TIME = 2000      # tid kan inte overstiga startiden
 
 # --- animation (SEKUNDER - loop.time() ar i sekunder!) ---
 FALL_DURATION = 0.26
@@ -157,9 +157,12 @@ class Game(sdk.GameBase):
 
     # ---- input ----
     def on_open(self):
-        # Los ev. matches som lagts i sparfilen sa att inget matchbart laigg kvar.
-        if self.running and not self.game_over and self._find_matches():
-            self._start_anim()
+        if self.running and not self.game_over:
+            # Starta om timern - annars fryser tiden efter ateroppning!
+            self._start_timer()
+            # Los ev. matches som lagts i sparfilen sa att inget matchbart ligger kvar.
+            if self._find_matches():
+                self._start_anim()
 
     def on_close(self):
         self.cancel('timer')
@@ -430,7 +433,7 @@ class Game(sdk.GameBase):
             sdk.fill(img, TIME_BAR_BG, (40, 40, 40))
             pct = max(0.0, min(1.0, self.time_left / INIT_TIME))
             fill_w = int((TIME_BAR_BG[2] - TIME_BAR_BG[0]) * pct)
-            col = sdk.RED if self.time_left < 1000 else sdk.WARN if self.time_left < 2000 else sdk.GREEN
+            col = sdk.RED if self.time_left < 500 else sdk.WARN if self.time_left < 1000 else sdk.GREEN
             sdk.fill(img, (TIME_BAR_BG[0], TIME_BAR_BG[1], TIME_BAR_BG[0] + fill_w, TIME_BAR_BG[3]), col)
             sdk.text(img, TIME_BAR_BG[0] + 4, TIME_BAR_BG[1] + 11, 'Tid', 400, 13, sdk.TEXT)
             sdk.text(img, TIME_BAR_BG[2] - 4, TIME_BAR_BG[1] + 11, '%.1f s' % (self.time_left / 100), 400, 13, sdk.TEXT, anchor='rs')
