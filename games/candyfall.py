@@ -1,5 +1,7 @@
 """Candy Fall: matcha godisar innan tiden rinner ut! Tryck intilliggande rutor for att byta.
 3+ i rad = borta + tid. 4 = radrensare. 5+ = bomb. Specialer = MASSIV tid!"""
+import math
+from PIL import Image, ImageDraw
 from dashpanel import gamesdk as sdk
 
 META = {
@@ -74,6 +76,49 @@ def _is_clearable(t):
     return t >= 0
 
 
+# --- ikoner inbaddade i filen (genereras med PIL, ingen PNG-asset) ---
+ICON_SIZE = 52
+_icon_cache = {}
+
+
+def _icon_mask(name):
+    m = _icon_cache.get(name)
+    if m is None:
+        S = ICON_SIZE
+        im = Image.new('L', (S, S), 0)
+        d = ImageDraw.Draw(im)
+        if name == 'cf_heart':
+            d.ellipse((6, 8, 28, 30), 255)
+            d.ellipse((24, 8, 46, 30), 255)
+            d.polygon([(7, 24), (45, 24), (26, 48)], 255)
+        elif name == 'cf_star':
+            pts = []
+            for i in range(10):
+                rad = 24 if i % 2 == 0 else 10
+                a = math.pi / 2 + i * math.pi / 5
+                pts.append((26 + rad * math.cos(a), 26 - rad * math.sin(a)))
+            d.polygon(pts, 255)
+        elif name == 'cf_drop':
+            d.polygon([(26, 4), (40, 26), (12, 26)], 255)
+            d.ellipse((10, 22, 42, 48), 255)
+        elif name == 'cf_diamond':
+            d.polygon([(26, 3), (47, 26), (26, 49), (5, 26)], 255)
+        elif name == 'cf_flower':
+            for i in range(6):
+                a = i * math.pi / 3
+                x = 26 + 14 * math.cos(a)
+                y = 26 + 14 * math.sin(a)
+                d.ellipse((x - 10, y - 10, x + 10, y + 10), 255)
+            d.ellipse((18, 18, 34, 34), 255)
+        elif name == 'cf_candy':
+            d.ellipse((14, 14, 38, 38), 255)
+            d.polygon([(16, 16), (2, 6), (2, 26)], 255)
+            d.polygon([(36, 16), (50, 6), (50, 26)], 255)
+        m = im
+        _icon_cache[name] = m
+    return m
+
+
 def _draw_candy(img, cx, cy, t, size):
     """Olika basform per typ (cirkel/kvadrat/piller/kors) + färg. Special har egen kant."""
     r = size // 2 - 2
@@ -96,19 +141,10 @@ def _draw_candy(img, cx, cy, t, size):
         sdk.rbox(img, cx - r + 3, cy - r + 3, cx + r - 3, cy + r - 3, 4, (168, 85, 247))
         return
 
-    if t == 0:      # röd - cirkel
-        sdk.circle(img, cx - r, cy - r, r * 2, col)
-    elif t == 1:    # blå - kvadrat (skarpa hörn)
-        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, 0, col)
-    elif t == 2:    # grön - rundad kvadrat
-        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, r // 2, col)
-    elif t == 3:    # gul - horisontell pill
-        sdk.rbox(img, cx - r, cy - r // 2, cx + r, cy + r // 2, r // 2, col)
-    elif t == 4:    # lila - vertikal pill
-        sdk.rbox(img, cx - r // 2, cy - r, cx + r // 2, cy + r, r // 2, col)
-    elif t == 5:    # orange - kors
-        sdk.rbox(img, cx - r // 3, cy - r, cx + r // 3, cy + r, 3, col)
-        sdk.rbox(img, cx - r, cy - r // 3, cx + r, cy + r // 3, 3, col)
+    # bas-godisar som ikoner (52x52) centrerade i cellen, mask inbaddad i filen
+    _ICON = {0: 'cf_heart', 1: 'cf_star', 2: 'cf_drop', 3: 'cf_diamond', 4: 'cf_flower', 5: 'cf_candy'}
+    if t in _ICON:
+        img.paste(col, (cx - ICON_SIZE // 2, cy - ICON_SIZE // 2), _icon_mask(_ICON[t]))
 
 
 def _cell_rect(r, c):
