@@ -134,6 +134,8 @@ class Game(sdk.GameBase):
         self._fade_out = {}    # {(r,c): (start_time, type)}
         self._falling = {}     # {(r,c): (start_r, start_time)}
         self._last = ''        # debug: senaste handning
+        self._drag = None      # (r,c) var trycket borjade
+        self._drag_to = None   # (r,c) var fingret ar nu
 
     # ---- sparfil ----
     def state(self):
@@ -190,42 +192,72 @@ class Game(sdk.GameBase):
                 self.invalidate()
             return
 
+    def _cell_at(self, x, y):
+        r = (y - BY) // CELL
+        c = (x - BX) // CELL
+        if 0 <= r < ROWS and 0 <= c < COLS and _is_clearable(self.board[r][c]):
+            return (r, c)
+        return None
+
     def on_down(self, x, y):
         try:
             if self.processing or not self.running or self.game_over:
                 self._last = 'block(proc=%s run=%s over=%s)' % (self.processing, self.running, self.game_over)
                 return
-            r = (y - BY) // CELL
-            c = (x - BX) // CELL
-            if not (0 <= r < ROWS and 0 <= c < COLS) or not _is_clearable(self.board[r][c]):
-                self._last = 'miss(r=%s c=%s)' % (r, c)
+            cell = self._cell_at(x, y)
+            if cell is None:
+                self._last = 'miss(%s,%s)' % (x, y)
                 return
-            self._last = 'tap(%s,%s) val=%s' % (r, c, self.selected)
-            if self.selected is None:
-                self.selected = (r, c)
-                self.invalidate(_cell_rect(r, c))
-            elif self.selected == (r, c):
-                self.selected = None
-                self.invalidate(_cell_rect(r, c))
-            else:
+            r, c = cell
+            # tap-tap: om en godis ar vald och detta ar granne -> byta direkt
+            if self.selected is not None and self.selected != (r, c) \
+                    and abs(r - self.selected[0]) + abs(c - self.selected[1]) == 1:
                 sr, sc = self.selected
-                if abs(r - sr) + abs(c - sc) == 1:
-                    self.swap_r1, self.swap_c1 = sr, sc
-                    self.swap_r2, self.swap_c2 = r, c
-                    self.selected = None
-                    self._try_swap()
-                else:
-                    self.invalidate(_cell_rect(sr, sc))
-                    self.selected = (r, c)
-                    self.invalidate(_cell_rect(r, c))
+                self.selected = None
+                self._drag = None
+                self._swap_cells(sr, sc, r, c)
+                return
+            self._drag = (r, c)
+            self.selected = (r, c)
+            self.invalidate(_cell_rect(r, c))
+            self._last = 'tryck/drag fran (%s,%s)' % (r, c)
         except Exception as e:
             self.log('KRASH on_down: %s' % e)
 
     def on_move(self, x, y):
-        pass
+        try:
+            if self._drag is None or self.processing:
+                return
+            cell = self._cell_at(x, y)
+            if cell is not None and cell != self._drag_to:
+                self._drag_to = cell
+                self.invalidate(_cell_rect(cell[0], cell[1]))
+        except Exception as e:
+            self.log('KRASH on_move: %s' % e)
 
     def on_up(self, x, y):
-        pass
+        try:
+            start = self._drag
+            self._drag = None
+            self._drag_to = None
+            if start is None:
+                return
+            cell = self._cell_at(x, y)
+            if cell is None:
+                self.selected = None
+                self.invalidate()
+                return
+            r, c = cell
+            if cell == start:
+                return   # rent tryck: behall markeringen
+            if abs(r - start[0]) + abs(c - start[1]) == 1:
+                self.selected = None
+                self._swap_cells(start[0], start[1], r, c)
+            else:
+                self.selected = (r, c)
+                self.invalidate()
+        except Exception as e:
+            self.log('KRASH on_up: %s' % e)
 
     # ---- nytt spel ----
     def _new_game(self):
@@ -282,9 +314,8 @@ class Game(sdk.GameBase):
         self.invalidate()
 
     # ---- swap & match ----
-    def _try_swap(self):
+    def _swap_cells(self, r1, c1, r2, c2):
         try:
-            r1, c1, r2, c2 = self.swap_r1, self.swap_c1, self.swap_r2, self.swap_c2
             self.board[r1][c1], self.board[r2][c2] = self.board[r2][c2], self.board[r1][c1]
             if self._find_matches():
                 self._last = 'swap(%s,%s-%s,%s) OK' % (r1, c1, r2, c2)
@@ -294,7 +325,7 @@ class Game(sdk.GameBase):
                 self._last = 'swap revert'
                 self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
         except Exception as e:
-            self.log('KRASH _try_swap: %s' % e)
+            self.log('KRASH _swap_cells: %s' % e)
 
     def _start_anim(self):
         self.processing = True
