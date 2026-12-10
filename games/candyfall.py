@@ -1,7 +1,7 @@
 """Candy Fall: matcha godisar innan tiden rinner ut! Tryck intilliggande rutor for att byta.
 3+ i rad = borta + tid. 4 = radrensare. 5+ = bomb. Specialer = MASSIV tid!"""
 import math
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter, ImageChops
 from dashpanel import gamesdk as sdk
 
 META = {
@@ -119,6 +119,47 @@ def _icon_mask(name):
     return m
 
 
+def _shade(col, f):
+    """f >1 = mot vitt, f <1 = morknare."""
+    if f >= 1:
+        k = f - 1
+        return tuple(int(c + (255 - c) * k) for c in col)
+    return tuple(int(c * f) for c in col)
+
+
+_icon_img_cache = {}
+
+
+def _icon_image(t):
+    """For-an en godis: (rgb, alpha) med kontur + gradient + blank, tecknat men med volym."""
+    if t in _icon_img_cache:
+        return _icon_img_cache[t]
+    name = {0: 'cf_heart', 1: 'cf_star', 2: 'cf_drop', 3: 'cf_diamond', 4: 'cf_flower', 5: 'cf_candy'}[t]
+    col = _candy_color(t)
+    S = ICON_SIZE
+    mask = _icon_mask(name)
+    alpha = mask.filter(ImageFilter.MaxFilter(5))          # utokad for kontur
+    rgb = Image.new('RGB', (S, S), (0, 0, 0))
+    rgb.paste(_shade(col, 0.45), (0, 0), alpha)            # mork kant
+    grad = Image.new('RGB', (S, S))                        # gradient kropp
+    px = grad.load()
+    top = _shade(col, 1.35)
+    bot = _shade(col, 0.65)
+    for y in range(S):
+        f = y / (S - 1)
+        c = tuple(int(top[i] + (bot[i] - top[i]) * f) for i in range(3))
+        for x in range(S):
+            px[x, y] = c
+    rgb.paste(grad, (0, 0), mask)
+    hl = Image.new('L', (S, S), 0)                         # blank highlights uppe till venster
+    hd = ImageDraw.Draw(hl)
+    hd.ellipse((10, 6, 30, 24), 150)
+    hl = ImageChops.multiply(hl.filter(ImageFilter.GaussianBlur(3)), mask)
+    rgb.paste(_shade(col, 1.9), (0, 0), hl)
+    _icon_img_cache[t] = (rgb, alpha)
+    return _icon_img_cache[t]
+
+
 def _draw_candy(img, cx, cy, t, size):
     """Olika basform per typ (cirkel/kvadrat/piller/kors) + färg. Special har egen kant."""
     r = size // 2 - 2
@@ -141,10 +182,10 @@ def _draw_candy(img, cx, cy, t, size):
         sdk.rbox(img, cx - r + 3, cy - r + 3, cx + r - 3, cy + r - 3, 4, (168, 85, 247))
         return
 
-    # bas-godisar som ikoner (52x52) centrerade i cellen, mask inbaddad i filen
-    _ICON = {0: 'cf_heart', 1: 'cf_star', 2: 'cf_drop', 3: 'cf_diamond', 4: 'cf_flower', 5: 'cf_candy'}
-    if t in _ICON:
-        img.paste(col, (cx - ICON_SIZE // 2, cy - ICON_SIZE // 2), _icon_mask(_ICON[t]))
+    # bas-godisar: for-an ikon (kontur+gradient+blank), centrerad i cellen
+    if 0 <= t < 6:
+        rgb, alpha = _icon_image(t)
+        img.paste(rgb, (cx - ICON_SIZE // 2, cy - ICON_SIZE // 2), alpha)
 
 
 def _cell_rect(r, c):
