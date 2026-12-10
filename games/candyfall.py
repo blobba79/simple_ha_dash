@@ -64,12 +64,28 @@ def _candy_color(t):
     return CANDY[0]
 
 
+# special-kodning: varde = 1000 + kind*100 + farg (kind 0=rad 1=kolumn 2=bomb 3=inslagen)
+SPEC_BASE = 1000
+
+
 def _is_special(t):
-    return isinstance(t, int) and t >= 10
+    return isinstance(t, int) and t >= SPEC_BASE
 
 
-def _special_type(t):
-    return {10: 0, 11: 1, 12: 2, 13: 3}.get(t, -1)
+def _spec_kind(t):
+    return (t // 100) % 10
+
+
+def _color_of(t):
+    return t % 100 if _is_special(t) else t
+
+
+def _make_special(kind, color):
+    return SPEC_BASE + kind * 100 + color
+
+
+def _color_at(board, cell):
+    return _color_of(board[cell[0]][cell[1]])
 
 
 def _is_clearable(t):
@@ -130,12 +146,12 @@ def _shade(col, f):
 _icon_img_cache = {}
 
 
-def _icon_image(t):
-    """For-an en godis: (rgb, alpha) med kontur + gradient + blank, tecknat men med volym."""
-    if t in _icon_img_cache:
-        return _icon_img_cache[t]
-    name = {0: 'cf_heart', 1: 'cf_star', 2: 'cf_drop', 3: 'cf_diamond', 4: 'cf_flower', 5: 'cf_candy'}[t]
-    col = _candy_color(t)
+def _icon_image(ci):
+    """For-an en godis i fargindex ci: (rgb, alpha) med kontur + gradient + blank."""
+    if ci in _icon_img_cache:
+        return _icon_img_cache[ci]
+    name = {0: 'cf_heart', 1: 'cf_star', 2: 'cf_drop', 3: 'cf_diamond', 4: 'cf_flower', 5: 'cf_candy'}[ci]
+    col = CANDY[ci]
     S = ICON_SIZE
     mask = _icon_mask(name)
     alpha = mask.filter(ImageFilter.MaxFilter(5))          # utokad for kontur
@@ -156,30 +172,38 @@ def _icon_image(t):
     hd.ellipse((10, 6, 30, 24), 150)
     hl = ImageChops.multiply(hl.filter(ImageFilter.GaussianBlur(3)), mask)
     rgb.paste(_shade(col, 1.9), (0, 0), hl)
-    _icon_img_cache[t] = (rgb, alpha)
-    return _icon_img_cache[t]
+    _icon_img_cache[ci] = (rgb, alpha)
+    return _icon_img_cache[ci]
 
 
 def _draw_candy(img, cx, cy, t, size):
-    """Olika basform per typ (cirkel/kvadrat/piller/kors) + färg. Special har egen kant."""
-    r = size // 2 - 2
-    col = _candy_color(t)
-    if t == 10:   # radrensare
-        sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 255, 255))
-        sdk.circle(img, cx - r, cy - r, r * 2, col)
-        return
-    if t == 11:   # kolumnrensare
-        sdk.circle(img, cx - r - 3, cy - r - 3, (r + 3) * 2, (100, 255, 100))
-        sdk.circle(img, cx - r, cy - r, r * 2, col)
-        return
-    if t == 12:   # fargbomb
-        sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 50, 50))
-        sdk.circle(img, cx - r, cy - r, r * 2, (50, 50, 50))
-        return
-    if t == 13:   # inslagen (wrapped) - lila ruta med kant
-        sdk.rbox(img, cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2, 8, (236, 72, 153))
-        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, 6, (255, 255, 255))
-        sdk.rbox(img, cx - r + 3, cy - r + 3, cx + r - 3, cy + r - 3, 4, (168, 85, 247))
+    """Bas-godis = for-an ikon i sin färg. Specialer visar riktning/effekt tydligt."""
+    if _is_special(t):
+        kind = _spec_kind(t)
+        ci = _color_of(t)
+        if kind == 2:   # fargbomb: mork sfar med regnbagsprickar (tar en farg)
+            sdk.circle(img, cx - 18, cy - 18, 36, (25, 25, 30))
+            sdk.circle(img, cx - 15, cy - 15, 30, (60, 60, 70))
+            for i, cc2 in enumerate(CANDY):
+                a = math.pi / 2 + i * math.pi / 3
+                x = int(cx + 9 * math.cos(a))
+                y = int(cy - 9 * math.sin(a))
+                sdk.circle(img, x - 4, y - 4, 8, cc2)
+            return
+        rgb, alpha = _icon_image(ci)
+        img.paste(rgb, (cx - ICON_SIZE // 2, cy - ICON_SIZE // 2), alpha)
+        w = (255, 255, 255)
+        if kind == 0:   # rensar horisontellt: vatterga rander
+            for dy in (-8, 0, 8):
+                sdk.rbox(img, cx - 18, cy + dy - 2, cx + 18, cy + dy + 2, 2, w)
+        elif kind == 1:  # rensar vertikalt: lodrata rander
+            for dx in (-8, 0, 8):
+                sdk.rbox(img, cx + dx - 2, cy - 18, cx + dx + 2, cy + 18, 2, w)
+        elif kind == 3:  # inslagen: exploderar - vit ring + spetsar
+            sdk.circle(img, cx - 20, cy - 20, 40, w)
+            sdk.circle(img, cx - 16, cy - 16, 32, (250, 204, 21))
+            for dx, dy in ((-16, -16), (10, -16), (-16, 10), (10, 10)):
+                sdk.rbox(img, cx + dx, cy + dy, cx + dx + 6, cy + dy + 6, 2, w)
         return
 
     # bas-godisar: for-an ikon (kontur+gradient+blank), centrerad i cellen
@@ -212,6 +236,7 @@ class Game(sdk.GameBase):
         self._last = ''        # debug: senaste handning
         self._drag = None      # (r,c) var trycket borjade
         self._drag_to = None   # (r,c) var fingret ar nu
+        self._act_color = None # bomb-manal farg (None = slump)
 
     # ---- sparfil ----
     def state(self):
@@ -404,14 +429,29 @@ class Game(sdk.GameBase):
     # ---- swap & match ----
     def _swap_cells(self, r1, c1, r2, c2):
         try:
-            self.board[r1][c1], self.board[r2][c2] = self.board[r2][c2], self.board[r1][c1]
+            a = self.board[r1][c1]
+            b = self.board[r2][c2]
+            self.board[r1][c1], self.board[r2][c2] = b, a
             if self._find_matches():
                 self._last = 'swap(%s,%s-%s,%s) OK' % (r1, c1, r2, c2)
                 self._start_anim()
-            else:
-                self.board[r1][c1], self.board[r2][c2] = self.board[r2][c2], self.board[r1][c1]
-                self._last = 'swap revert'
+                return
+            # bomb byst: rensa partnerns farg
+            if _is_special(a) and _spec_kind(a) == 2:
+                self._last = 'bomb byts(%s)' % _color_of(b)
+                self._activate_special(r2, c2, _color_of(b))
+                return
+            if _is_special(b) and _spec_kind(b) == 2:
+                self._last = 'bomb byts(%s)' % _color_of(a)
+                self._activate_special(r1, c1, _color_of(a))
+                return
+            if _is_special(a) or _is_special(b):
+                self._last = 'special flyttad'   # behall bytet, special kan placeras
                 self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
+                return
+            self.board[r1][c1], self.board[r2][c2] = b, a
+            self._last = 'swap revert'
+            self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
         except Exception as e:
             self.log('KRASH _swap_cells: %s' % e)
 
@@ -466,7 +506,7 @@ class Game(sdk.GameBase):
             horiz, cells, used = run
             if len(cells) >= 5:
                 r, c = cells[len(cells) // 2]
-                plan[(r, c)] = 12
+                plan[(r, c)] = _make_special(2, _color_at(self.board, cells[0]))
                 run[2] = True
         for i in range(len(runs)):                # korsande rader (L/T) -> inslagen
             for j in range(i + 1, len(runs)):
@@ -478,35 +518,35 @@ class Game(sdk.GameBase):
                 if inter and (min(len(ci), len(cj)) >= 3):
                     r, c = sorted(inter)[0]
                     if (r, c) not in plan:
-                        plan[(r, c)] = 13
+                        plan[(r, c)] = _make_special(3, _color_at(self.board, ci[0]))
                         runs[i][2] = True
                         runs[j][2] = True
         for run in runs:                          # 4 i rad -> randig (rad/kolumn)
             horiz, cells, used = run
             if len(cells) == 4 and not used:
                 r, c = cells[len(cells) // 2]
-                plan[(r, c)] = 10 if horiz else 11
+                plan[(r, c)] = _make_special(0 if horiz else 1, _color_at(self.board, cells[0]))
                 run[2] = True
         return plan
 
     def _expand_special(self, mr, mc, cleared):
-        st = _special_type(self.board[mr][mc])
+        kind = _spec_kind(self.board[mr][mc])
         added = False
-        if st == 0:                               # rad
+        if kind == 0:                             # rensar rad
             for cc in range(COLS):
                 if (mr, cc) not in cleared:
                     cleared.add((mr, cc)); added = True
-        elif st == 1:                             # kolumn
+        elif kind == 1:                           # rensar kolumn
             for rr in range(ROWS):
                 if (rr, mc) not in cleared:
                     cleared.add((rr, mc)); added = True
-        elif st == 2:                             # bomb: rensa en farg
-            color = self.rng.randrange(0, 6)
+        elif kind == 2:                           # bomb: rensa en farg
+            color = self._act_color if self._act_color is not None else _color_of(self.board[mr][mc])
             for rr in range(ROWS):
                 for cc in range(COLS):
-                    if self.board[rr][cc] == color and (rr, cc) not in cleared:
+                    if _color_of(self.board[rr][cc]) == color and (rr, cc) not in cleared:
                         cleared.add((rr, cc)); added = True
-        elif st == 3:                             # inslagen: 3x3
+        elif kind == 3:                           # inslagen: 3x3
             for dr in range(-1, 2):
                 for dc in range(-1, 2):
                     nr, nc = mr + dr, mc + dc
@@ -539,9 +579,13 @@ class Game(sdk.GameBase):
         self._fill_gaps_anim(now)
         self.invalidate(BOARD); self.invalidate(HUD_TOP); self.invalidate(TIME_BAR)
 
-    def _activate_special(self, r, c):
+    def _activate_special(self, r, c, color=None):
         if _is_special(self.board[r][c]):
-            self._resolve({(r, c)}, {}, TIME_SPECIAL)
+            self._act_color = color
+            try:
+                self._resolve({(r, c)}, {}, TIME_SPECIAL)
+            finally:
+                self._act_color = None
 
     def _apply_gravity_anim(self, now):
         for c in range(COLS):
@@ -572,7 +616,7 @@ class Game(sdk.GameBase):
         for r in range(ROWS):
             count = 1
             for c in range(1, COLS):
-                if _is_clearable(board[r][c]) and board[r][c] == board[r][c - 1]:
+                if _is_clearable(board[r][c]) and _color_of(board[r][c]) == _color_of(board[r][c - 1]):
                     count += 1
                 else:
                     if count >= 3:
@@ -583,7 +627,7 @@ class Game(sdk.GameBase):
         for c in range(COLS):
             count = 1
             for r in range(1, ROWS):
-                if _is_clearable(board[r][c]) and board[r][c] == board[r - 1][c]:
+                if _is_clearable(board[r][c]) and _color_of(board[r][c]) == _color_of(board[r - 1][c]):
                     count += 1
                 else:
                     if count >= 3:
