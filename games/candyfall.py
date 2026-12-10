@@ -428,6 +428,7 @@ class Game(sdk.GameBase):
 
     # ---- swap & match ----
     def _swap_cells(self, r1, c1, r2, c2):
+        old = [row[:] for row in self.board]
         try:
             a = self.board[r1][c1]
             b = self.board[r2][c2]
@@ -436,7 +437,7 @@ class Game(sdk.GameBase):
                 self._last = 'swap(%s,%s-%s,%s) OK' % (r1, c1, r2, c2)
                 self._start_anim()
                 return
-            # bomb byst: rensa partnerns farg
+            # bomb byts: rensa partnerns farg
             if _is_special(a) and _spec_kind(a) == 2:
                 self._last = 'bomb byts(%s)' % _color_of(b)
                 self._activate_special(r2, c2, _color_of(b))
@@ -445,14 +446,12 @@ class Game(sdk.GameBase):
                 self._last = 'bomb byts(%s)' % _color_of(a)
                 self._activate_special(r1, c1, _color_of(a))
                 return
-            if _is_special(a) or _is_special(b):
-                self._last = 'special flyttad'   # behall bytet, special kan placeras
-                self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
-                return
-            self.board[r1][c1], self.board[r2][c2] = b, a
+            # inget match (och ingen bomb) -> angra
+            self.board = old
             self._last = 'swap revert'
             self.invalidate(sdk.union(_cell_rect(r1, c1), _cell_rect(r2, c2)))
         except Exception as e:
+            self.board = old   # aldrigh lamna bradet halfflyttat vid fel
             self.log('KRASH _swap_cells: %s' % e)
 
     def _start_anim(self):
