@@ -229,9 +229,18 @@ class Game(sdk.GameBase):
             if self._drag is None or self.processing:
                 return
             cell = self._cell_at(x, y)
-            if cell is not None and cell != self._drag_to:
+            if cell is None:
+                return
+            if cell != self._drag_to:
                 self._drag_to = cell
                 self.invalidate(_cell_rect(cell[0], cell[1]))
+            # Byt direkt nar fingret far en granne (kraver inte pa litlig "up")
+            sr, sc = self._drag
+            if cell != (sr, sc) and abs(cell[0] - sr) + abs(cell[1] - sc) == 1:
+                self._drag = None
+                self._drag_to = None
+                self.selected = None
+                self._swap_cells(sr, sc, cell[0], cell[1])
         except Exception as e:
             self.log('KRASH on_move: %s' % e)
 
