@@ -67,13 +67,7 @@ def _is_special(t):
 
 
 def _special_type(t):
-    if t == 10:
-        return 0
-    if t == 11:
-        return 1
-    if t == 12:
-        return 2
-    return -1
+    return {10: 0, 11: 1, 12: 2, 13: 3}.get(t, -1)
 
 
 def _is_clearable(t):
@@ -92,9 +86,14 @@ def _draw_candy(img, cx, cy, t, size):
         sdk.circle(img, cx - r - 3, cy - r - 3, (r + 3) * 2, (100, 255, 100))
         sdk.circle(img, cx - r, cy - r, r * 2, col)
         return
-    if t == 12:   # bomb
+    if t == 12:   # fargbomb
         sdk.circle(img, cx - r - 2, cy - r - 2, (r + 2) * 2, (255, 50, 50))
         sdk.circle(img, cx - r, cy - r, r * 2, (50, 50, 50))
+        return
+    if t == 13:   # inslagen (wrapped) - lila ruta med kant
+        sdk.rbox(img, cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2, 8, (236, 72, 153))
+        sdk.rbox(img, cx - r, cy - r, cx + r, cy + r, 6, (255, 255, 255))
+        sdk.rbox(img, cx - r + 3, cy - r + 3, cx + r - 3, cy + r - 3, 4, (168, 85, 247))
         return
 
     if t == 0:      # röd - cirkel
@@ -258,7 +257,10 @@ class Game(sdk.GameBase):
                 return
             r, c = cell
             if cell == start:
-                return   # rent tryck: behall markeringen
+                if _is_special(self.board[r][c]):
+                    self.selected = None
+                    self._activate_special(r, c)   # tryck på special = detonera
+                return   # annars rent tryck: behall markeringen
             if abs(r - start[0]) + abs(c - start[1]) == 1:
                 self.selected = None
                 self._swap_cells(start[0], start[1], r, c)
@@ -363,42 +365,89 @@ class Game(sdk.GameBase):
             self.invalidate()
 
     def _do_clear(self, matches):
+        plan = self._plan_specials(matches)      # {(r,c): specialstyp} som lever kvar
         cleared = set()
         for cells in matches:
-            sz = len(cells)
-            if sz >= 4:
-                sr, sc = cells[sz // 2]
-                self.board[sr][sc] = 12 if sz >= 5 else 10
-            for (mr, mc) in cells:
-                cleared.add((mr, mc))
-        changed = True
-        while changed:
-            changed = False
-            for (mr, mc) in list(cleared):
-                t = self.board[mr][mc]
-                if _is_special(t):
-                    st = _special_type(t)
-                    if st == 0:
-                        for cc in range(COLS):
-                            if (mr, cc) not in cleared:
-                                cleared.add((mr, cc)); changed = True
-                    elif st == 1:
-                        for rr in range(ROWS):
-                            if (rr, mc) not in cleared:
-                                cleared.add((rr, mc)); changed = True
-                    elif st == 2:
-                        for dr in range(-1, 2):
-                            for dc in range(-1, 2):
-                                nr, nc = mr + dr, mc + dc
-                                if 0 <= nr < ROWS and 0 <= nc < COLS and (nr, nc) not in cleared:
-                                    cleared.add((nr, nc)); changed = True
-
-        points = len(cleared) * 10
+            for cell in cells:
+                cleared.add(cell)
+        for cell in plan:
+            cleared.discard(cell)                # special-cellen overlever
         time_gain = 0
         for cells in matches:
             sz = len(cells)
             time_gain += TIME_5 if sz >= 5 else TIME_4 if sz == 4 else TIME_3
-        if any(_is_special(self.board[mr][mc]) for (mr, mc) in cleared):
+        self._resolve(cleared, plan, time_gain)
+
+    def _plan_specials(self, matches):
+        """Bestom vilka celler som blir specialer: 5+ = bomb, L/T = inslagen, 4 = randig."""
+        runs = []
+        for cells in matches:
+            horiz = cells[0][0] == cells[-1][0]
+            runs.append([horiz, cells, False])
+        plan = {}
+        for run in runs:                          # 5 i rad -> fargbomb
+            horiz, cells, used = run
+            if len(cells) >= 5:
+                r, c = cells[len(cells) // 2]
+                plan[(r, c)] = 12
+                run[2] = True
+        for i in range(len(runs)):                # korsande rader (L/T) -> inslagen
+            for j in range(i + 1, len(runs)):
+                hi, ci, ui = runs[i]
+                hj, cj, uj = runs[j]
+                if hi == hj:
+                    continue
+                inter = set(ci) & set(cj)
+                if inter and (min(len(ci), len(cj)) >= 3):
+                    r, c = sorted(inter)[0]
+                    if (r, c) not in plan:
+                        plan[(r, c)] = 13
+                        runs[i][2] = True
+                        runs[j][2] = True
+        for run in runs:                          # 4 i rad -> randig (rad/kolumn)
+            horiz, cells, used = run
+            if len(cells) == 4 and not used:
+                r, c = cells[len(cells) // 2]
+                plan[(r, c)] = 10 if horiz else 11
+                run[2] = True
+        return plan
+
+    def _expand_special(self, mr, mc, cleared):
+        st = _special_type(self.board[mr][mc])
+        added = False
+        if st == 0:                               # rad
+            for cc in range(COLS):
+                if (mr, cc) not in cleared:
+                    cleared.add((mr, cc)); added = True
+        elif st == 1:                             # kolumn
+            for rr in range(ROWS):
+                if (rr, mc) not in cleared:
+                    cleared.add((rr, mc)); added = True
+        elif st == 2:                             # bomb: rensa en farg
+            color = self.rng.randrange(0, 6)
+            for rr in range(ROWS):
+                for cc in range(COLS):
+                    if self.board[rr][cc] == color and (rr, cc) not in cleared:
+                        cleared.add((rr, cc)); added = True
+        elif st == 3:                             # inslagen: 3x3
+            for dr in range(-1, 2):
+                for dc in range(-1, 2):
+                    nr, nc = mr + dr, mc + dc
+                    if 0 <= nr < ROWS and 0 <= nc < COLS and (nr, nc) not in cleared:
+                        cleared.add((nr, nc)); added = True
+        return added
+
+    def _resolve(self, cleared, persist, time_gain):
+        destroyed_special = any(_is_special(self.board[r][c]) for (r, c) in cleared)
+        changed = True
+        while changed:
+            changed = False
+            for (mr, mc) in list(cleared):
+                if _is_special(self.board[mr][mc]):
+                    if self._expand_special(mr, mc, cleared):
+                        changed = True
+        points = len(cleared) * 10
+        if destroyed_special:
             time_gain += TIME_SPECIAL
         self.time_left = min(self.time_left + time_gain, MAX_TIME)
         self.score += points
@@ -407,9 +456,15 @@ class Game(sdk.GameBase):
         for (mr, mc) in cleared:
             self._fade_out[(mr, mc)] = (now, self.board[mr][mc])
             self.board[mr][mc] = -1
+        for (r, c), ty in persist.items():
+            self.board[r][c] = ty
         self._apply_gravity_anim(now)
         self._fill_gaps_anim(now)
         self.invalidate(BOARD); self.invalidate(HUD_TOP); self.invalidate(TIME_BAR)
+
+    def _activate_special(self, r, c):
+        if _is_special(self.board[r][c]):
+            self._resolve({(r, c)}, {}, TIME_SPECIAL)
 
     def _apply_gravity_anim(self, now):
         for c in range(COLS):
